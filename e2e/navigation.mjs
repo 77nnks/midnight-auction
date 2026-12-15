@@ -15,10 +15,16 @@ export async function run() {
     await p.reload();
     await p.waitForSelector(".quality");
     check((await p.inputValue(".quality")) === "low", "画質の設定が再読み込み後も残る");
+    await p.click(".to-guide");
+    check((await p.$$(".guide-cards li")).length === 5, "「はじめての方へ」に手順の札が5枚出る");
+    await shot(p, "01b-guide");
+    await p.click(".guide-online");
+    await p.waitForSelector(".code");
     await p.fill(".code", "ZZZZ");
     await p.click(".join");
     await p.waitForSelector(".title .error", { timeout: 20000 });
     check(true, "存在しない部屋ではタイトルに戻って理由が出る");
+    check((await p.$$(".title .code")).length === 1, "戻った画面でそのままコードを入れ直せる");
     await shot(p, "02-no-room");
     check(errs.length === 0, `画面のエラーなし ${errs.join(" / ")}`);
   } finally {

@@ -11,11 +11,13 @@ export async function run() {
     await A.goto(URL);
     await B.goto(URL);
     await A.fill(".name", "古物商A");
+    await A.click(".to-online");
     await A.click(".create");
     await A.waitForSelector(".big-code");
     const code = (await A.textContent(".big-code")).trim();
     check(/^[A-Z]{4}$/.test(code), `部屋コードが4文字 (${code})`);
     await B.fill(".name", "古物商B");
+    await B.click(".to-online");
     await B.fill(".code", code);
     await B.click(".join");
     await B.waitForSelector(".lobby");

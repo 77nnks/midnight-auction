@@ -9,8 +9,9 @@ export async function run() {
     const p = await newPlayer(browser, errs, "solo");
     await p.goto(URL);
     await p.fill(".name", "ひとり");
-    await p.selectOption(".solo-count", "2");
-    await p.selectOption(".solo-level", "expert");
+    await p.click(".to-solo");
+    await p.click('.count-pick[data-count="2"]');
+    await p.click('.level-pick[data-level="expert"]');
     await p.click(".solo-start");
     await p.waitForSelector(".lobby .solo-lobby");
     check((await p.$$(".player")).length === 3, "自分とCPU2人が待合室にいる");
@@ -64,7 +65,9 @@ export async function run() {
     // 再読み込みしても1人モードの設定が残っている
     await p.click(".leave");
     await p.waitForSelector(".title");
-    check((await p.inputValue(".solo-level")) === "expert", "1人モードの強さの選択が残る");
+    await p.click(".to-solo");
+    check((await p.getAttribute(".level-pick.on", "data-level")) === "expert", "1人モードの強さの選択が残る");
+    check((await p.getAttribute(".count-pick.on", "data-count")) === "2", "1人モードの人数の選択が残る");
     check(errs.length === 0, `画面のエラーなし ${errs.join(" / ")}`);
   } finally {
     await browser.close();
