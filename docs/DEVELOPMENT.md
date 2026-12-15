@@ -58,11 +58,14 @@ node e2e/run.mjs                                  # ブラウザ自動プレイ(
 
 前作と同じです(`.github/workflows/release.yml`)。main に入ると差分を見て、server/・shared/ の変更なら中継サーバーを Cloudflare にデプロイ、client/・shared/・docs/ の変更なら Windows 版を Releases に載せます。
 
-最初に用意が要るもの(まだ済んでいない):
+用意したもの(2026-12-15):
 
-- リポジトリの Secrets: `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`(前作と同じ値でよい)
-- 自動更新の署名鍵: `npx tauri signer generate` で新しく作り、秘密鍵を Secrets の `TAURI_SIGNING_PRIVATE_KEY` に、公開鍵を `client/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`(今は仮の文字列)に入れる。前作の鍵は使い回さない
+- リポジトリの Secrets: `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`TAURI_SIGNING_PRIVATE_KEY`(パスワードなし)
+- 自動更新の署名鍵: 前作とは別の鍵。公開鍵は `client/src-tauri/tauri.conf.json` の `plugins.updater.pubkey`。秘密鍵の控えはのんさんのPCにある。鍵をなくすと、入れたアプリはもう自動更新できない(全員インストールし直し)
 - ラベル「要確認」「Claude対応」「要望」「不具合」
+
+まだのもの:
+
 - 自動更新と配布リンクは Releases の公開URLを使うため、友達に配る前にリポジトリを公開にする(非公開のままだとダウンロードできない)
 - アイコン(`client/src-tauri/icons/`)は前作のものを仮に置いている
 
