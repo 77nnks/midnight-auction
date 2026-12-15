@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ItemKind, Order, PlayerInfo, ServerMsg } from "../../shared/src/protocol";
-import { decideBid, itemValues, type BidView, type CpuLevel } from "../src/game/cpu";
+import { chooseAppraisal, decideBid, itemValues, type BidView, type CpuLevel } from "../src/game/cpu";
 import { DEFAULT_RULES } from "../src/game/game";
 import { ORDER_POOL } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
@@ -160,5 +160,31 @@ describe("CPU と趣向", () => {
       const bids = decideBid(view({ twist: "allPay", lots: ["watch", "portrait", "mask"] }), "dealer", seededRng(seed));
       expect(bids[2]).toBe(0);
     }
+  });
+});
+
+describe("CPU と鑑定", () => {
+  it("鑑定で贋作とわかった品には入札しない", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      for (const level of ["novice", "dealer", "expert"] as CpuLevel[]) {
+        const bids = decideBid(view({ appraised: [{ lot: 2, fake: true }] }), level, seededRng(seed));
+        expect(bids[2]).toBe(0);
+      }
+    }
+  });
+  it("贋作とわかっている手持ちは注文書に数えない", () => {
+    const real = itemValues(view({ me: player("me", 15, ["portrait", "portrait"]), fakeItems: [false, false] }));
+    const fake = itemValues(view({ me: player("me", 15, ["portrait", "portrait"]), fakeItems: [true, true] }));
+    // 肖像画2つが本物なら、あと1つで収集家(18点)が仕上がる
+    expect(real[2]).toBeGreaterThan(fake[2]);
+  });
+  it("見習いは鑑定しない。ほかは本命の見えている品を選び、回数が無ければしない", () => {
+    expect(chooseAppraisal(view(), "novice", 3, seededRng(1))).toBeNull();
+    expect(chooseAppraisal(view(), "expert", 0, seededRng(1))).toBeNull();
+    const picks = new Set<number | null>();
+    for (let seed = 1; seed <= 30; seed++) picks.add(chooseAppraisal(view({ round: 8 }), "expert", 3, seededRng(seed)));
+    // 時計(時計職人)と肖像画(収集家)のどちらかで、要らない仮面(1品目)は選ばない
+    expect(picks.has(1)).toBe(false);
+    expect([...picks].some((p) => p !== null)).toBe(true);
   });
 });

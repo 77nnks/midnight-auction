@@ -1,6 +1,7 @@
 // 1部屋分の進行(待合室 → 開幕 → 競り×8(趣向の公開と入札 → 公開) → 結末)。
 // 通信には触らず GameIO 経由で送るので、テストでは時間と乱数を差し替えて動かせる。
 import {
+  APPRAISALS_PER_GAME,
   BANTO_ID,
   ITEM_KINDS,
   type ClientMsg,
@@ -13,9 +14,9 @@ import {
   type ServerMsg,
   type TwistKind,
 } from "../../../shared/src/protocol";
-import { countItems, dealOrders, makeDeck, scoreHand } from "./orders";
+import { countItems, dealOrders, makeDeck, scoreHand, type Piece } from "./orders";
 import { randInt, type Rng } from "./rng";
-import { VEILED_LOT, settleRound, twistSchedule } from "./twists";
+import { CENTERPIECE_LOT, VEILED_LOT, settleRound, twistSchedule } from "./twists";
 
 export interface GameIO {
   send(playerId: string, msg: ServerMsg): void;
@@ -36,6 +37,7 @@ export interface Rules {
   incomePerRound: number;
   bantoMaxBid: number; // 2人のときの番頭の入札の上限
   twists: boolean; // 毎ラウンドの趣向を使うか(false なら毎回「静かな夜」)
+  appraisals: number; // 1試合で使える鑑定の回数
 }
 
 export const DEFAULT_RULES: Rules = {
@@ -48,6 +50,7 @@ export const DEFAULT_RULES: Rules = {
   incomePerRound: 2,
   bantoMaxBid: 5,
   twists: true,
+  appraisals: APPRAISALS_PER_GAME,
 };
 
 export const MAX_PLAYERS = 4;
@@ -60,7 +63,10 @@ interface Player {
   joinedAt: number;
   coins: number;
   items: ItemKind[];
+  fakes: boolean[]; // items と同じ並びで、贋作かどうか(本人にだけ送る)
   orders: Order[];
+  appraisalsLeft: number;
+  appraised: { lot: number; fake: boolean }[]; // 今のラウンドで鑑定した品
 }
 
 /**
@@ -85,9 +91,9 @@ export class Game {
   private players: Player[] = [];
   private phase: Phase = { kind: "lobby" };
   private cancelTimer: (() => void) | null = null;
-  private deck: ItemKind[] = [];
+  private deck: Piece[] = [];
   private twists: TwistKind[] = [];
-  private lots: ItemKind[] = []; // 今のラウンドの出品(覆いの品の中身もここにだけある)
+  private lots: Piece[] = []; // 今のラウンドの出品(覆いの品の中身と真贋はここにだけある)
   private bids = new Map<string, number[]>();
   private ready = new Set<string>();
   private finale: FinaleResult | null = null;
@@ -111,7 +117,7 @@ export class Game {
     if (this.phase.kind !== "lobby") return { error: "この部屋はもう始まっています" };
     if (this.players.length >= MAX_PLAYERS) return { error: `この部屋は満員です(${MAX_PLAYERS}人まで)` };
     const clean = name.trim().slice(0, 12) || "古物商";
-    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], orders: [] };
+    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], appraisalsLeft: 0, appraised: [] };
     this.players.push(p);
     this.broadcastRoom();
     return p.id;
@@ -132,7 +138,10 @@ export class Game {
     if (!p) return;
     this.io.send(p.id, { t: "welcome", playerId: p.id, roomCode: this.code });
     this.io.send(p.id, this.roomMsg());
-    if (p.orders.length) this.io.send(p.id, { t: "orders", orders: p.orders });
+    if (p.orders.length) {
+      this.io.send(p.id, { t: "orders", orders: p.orders });
+      this.sendSecret(p);
+    }
     if (this.finale) this.io.send(p.id, { t: "finale", result: this.finale });
   }
 
@@ -145,6 +154,8 @@ export class Game {
         return;
       case "bid":
         return this.onBid(p, msg.round, msg.amounts);
+      case "appraise":
+        return this.onAppraise(p, msg.round, msg.lot);
       case "ready":
         if (this.phase.kind === "intro" || this.phase.kind === "reveal") {
           this.ready.add(p.id);
@@ -182,8 +193,12 @@ export class Game {
     this.players.forEach((p, i) => {
       p.coins = this.rules.startCoins;
       p.items = [];
+      p.fakes = [];
       p.orders = hands[i];
+      p.appraisalsLeft = this.rules.appraisals;
+      p.appraised = [];
       this.io.send(p.id, { t: "orders", orders: p.orders });
+      this.sendSecret(p);
     });
     this.setPhase({ kind: "intro", endsAt: this.io.now() + this.rules.introMs }, this.rules.introMs, () => this.startRound(1));
   }
@@ -191,9 +206,13 @@ export class Game {
   private startRound(round: number) {
     this.lots = this.deck.splice(0, this.rules.lotsPerRound);
     this.bids.clear();
+    for (const p of this.players) {
+      p.appraised = [];
+      this.sendSecret(p);
+    }
     const twist = this.twists[round - 1] ?? "quiet";
     // 覆いの品は中身を送らない
-    const shown = this.lots.map((k, i) => (twist === "veiled" && i === VEILED_LOT ? null : k));
+    const shown = this.lots.map((piece, i) => (twist === "veiled" && i === VEILED_LOT ? null : piece.kind));
     const endsAt = this.io.now() + this.rules.biddingMs;
     this.setPhase({ kind: "bidding", round, totalRounds: this.rules.rounds, twist, lots: shown, endsAt }, this.rules.biddingMs, () =>
       this.reveal(),
@@ -212,6 +231,25 @@ export class Game {
     this.maybeAdvanceEarly();
   }
 
+  /** 鑑定: 封をする前に、見えている品を1つ選んで真贋を本人にだけ知らせる */
+  private onAppraise(p: Player, round: number, lot: number) {
+    const ph = this.phase;
+    if (ph.kind !== "bidding" || ph.round !== round) return;
+    const fail = (message: string) => this.io.send(p.id, { t: "bidResult", ok: false, message });
+    if (this.bids.has(p.id)) return fail("封をしたあとは鑑定できません");
+    if (!Number.isInteger(lot) || lot < 0 || lot >= ph.lots.length) return fail("鑑定する品が正しくありません");
+    if (ph.lots[lot] === null) return fail("覆いの品は鑑定できません");
+    if (p.appraised.some((a) => a.lot === lot)) return fail("この品はもう鑑定しました");
+    if (p.appraisalsLeft <= 0) return fail("鑑定はもう使い切りました");
+    p.appraisalsLeft--;
+    p.appraised.push({ lot, fake: this.lots[lot].fake });
+    this.sendSecret(p);
+  }
+
+  private sendSecret(p: Player) {
+    this.io.send(p.id, { t: "secret", appraisalsLeft: p.appraisalsLeft, appraised: [...p.appraised], fakeItems: [...p.fakes] });
+  }
+
   /** 全員が封をした・全員が「次へ」を押したら、時間を待たずに進める(切断中の人は待たない) */
   private maybeAdvanceEarly() {
     const active = this.players.filter((p) => p.connected);
@@ -226,23 +264,35 @@ export class Game {
     if (ph.kind !== "bidding") return;
     const bids: Record<string, number[]> = {};
     // 封をしなかった人は全部0枚
-    const lots = this.lots;
+    const lots = this.lots.map((piece) => piece.kind);
     for (const p of this.players) bids[p.id] = this.bids.get(p.id) ?? lots.map(() => 0);
     if (this.players.length === 2) bids[BANTO_ID] = lots.map(() => randInt(this.io.rng, 0, this.rules.bantoMaxBid));
+    let extra: Piece | null = null;
     const result = settleRound({
       twist: ph.twist,
       lots,
       bids,
       playerIds: this.players.map((p) => p.id),
       drawExtra: (kind) => {
-        const at = this.deck.indexOf(kind);
-        return at < 0 ? null : this.deck.splice(at, 1)[0];
+        const at = this.deck.findIndex((piece) => piece.kind === kind);
+        if (at < 0) return null;
+        extra = this.deck.splice(at, 1)[0];
+        return extra.kind;
       },
     });
-    // 番頭が落札した品・流れた品は市場から消える
+    // 手に入れた品の真贋。settleRound は品の順に、目玉のおまけをその品のすぐ後ろに入れる
+    const gainedFakes = new Map<string, boolean[]>(this.players.map((p) => [p.id, []]));
+    result.winners.forEach((w, i) => {
+      const list = w ? gainedFakes.get(w) : undefined;
+      if (!list) return; // 流れた、または番頭が落札(市場から消える)
+      list.push(this.lots[i].fake);
+      if (ph.twist === "centerpiece" && i === CENTERPIECE_LOT && extra) list.push(extra.fake);
+    });
     for (const p of this.players) {
       p.coins += -result.paid[p.id] + result.bonus[p.id] + this.rules.incomePerRound;
       p.items.push(...result.gained[p.id]);
+      p.fakes.push(...gainedFakes.get(p.id)!);
+      result.appraisedBy[p.id] = p.appraised.map((a) => a.lot);
     }
     const endsAt = this.io.now() + this.rules.revealMs;
     this.setPhase(
@@ -250,6 +300,8 @@ export class Game {
       this.rules.revealMs,
       () => this.afterReveal(),
     );
+    // 手に入れた品の真贋は落札者にだけ知らせる
+    for (const p of this.players) this.sendSecret(p);
   }
 
   private afterReveal() {
@@ -261,7 +313,17 @@ export class Game {
 
   private finish() {
     const scores = this.players
-      .map((p) => ({ playerId: p.id, name: p.name, orders: p.orders, ...scoreHand(p.orders, p.items, p.coins) }))
+      .map((p) => ({
+        playerId: p.id,
+        name: p.name,
+        orders: p.orders,
+        fakes: p.items.filter((_, i) => p.fakes[i]),
+        ...scoreHand(
+          p.orders,
+          p.items.filter((_, i) => !p.fakes[i]),
+          p.coins,
+        ),
+      }))
       .sort((a, b) => b.score - a.score || b.coins - a.coins);
     this.finale = { scores };
     this.setPhase({ kind: "finale" }, null, null);
@@ -273,7 +335,10 @@ export class Game {
     for (const p of this.players) {
       p.coins = 0;
       p.items = [];
+      p.fakes = [];
       p.orders = [];
+      p.appraisalsLeft = 0;
+      p.appraised = [];
     }
     this.finale = null;
     this.setPhase({ kind: "lobby" }, null, null);
@@ -293,7 +358,7 @@ export class Game {
     }));
     // 覆いの品は公開まで山に残っている扱いにする(残り数から中身がわからないように)
     const hidden = this.phase.kind === "bidding" && this.phase.twist === "veiled" ? [this.lots[VEILED_LOT]] : [];
-    const deckLeft = countItems([...this.deck, ...hidden]);
+    const deckLeft = countItems([...this.deck, ...hidden].map((piece) => piece.kind));
     return {
       t: "room",
       players,

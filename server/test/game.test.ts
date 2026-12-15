@@ -78,10 +78,13 @@ describe("入札の確認", () => {
 });
 
 describe("山と注文書", () => {
-  it("山は6種類×5点の30点", () => {
+  it("山は6種類×5点の30点で、各種類1点ずつ贋作が混ざる", () => {
     const deck = makeDeck(seededRng(3));
     expect(deck).toHaveLength(30);
-    expect(new Set(deck).size).toBe(6);
+    expect(new Set(deck.map((p) => p.kind)).size).toBe(6);
+    const fakes = deck.filter((p) => p.fake).map((p) => p.kind);
+    expect([...fakes].sort()).toEqual([...new Set(fakes)].sort());
+    expect(fakes).toHaveLength(6);
   });
   it("4人に2枚ずつ、重ならずに配れる", () => {
     const hands = dealOrders(seededRng(5), 4);
@@ -255,5 +258,82 @@ describe("趣向の進行", () => {
       expect(ph).toMatchObject({ kind: "bidding", twist: "quiet" });
       for (const id of ids) game.handle(id, { t: "bid", round: r, amounts: [0, 0, 0] });
     }
+  });
+});
+
+describe("贋作と鑑定", () => {
+  /** 第1ラウンドの入札まで進める */
+  function toBidding(n = 3, seed = 1) {
+    const g = setup(n, seed);
+    g.send(g.ids[0], { t: "start" });
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    return g;
+  }
+
+  it("始めると鑑定3回が本人に届き、全員への状態には真贋が入らない", () => {
+    const g = toBidding();
+    expect(g.last(g.ids[0], "secret")).toMatchObject({ appraisalsLeft: 3, appraised: [], fakeItems: [] });
+    expect(JSON.stringify(g.last(g.ids[0], "room"))).not.toContain("fake");
+  });
+
+  it("鑑定の結果は本人にだけ届き、ほかの人の秘密は変わらない", () => {
+    const g = toBidding();
+    const before = g.inbox.get(g.ids[1])!.length;
+    g.send(g.ids[0], { t: "appraise", round: 1, lot: 1 });
+    const s = g.last(g.ids[0], "secret")!;
+    expect(s.appraisalsLeft).toBe(2);
+    expect(s.appraised).toHaveLength(1);
+    expect(s.appraised[0].lot).toBe(1);
+    expect(typeof s.appraised[0].fake).toBe("boolean");
+    expect(g.inbox.get(g.ids[1])!.length).toBe(before);
+  });
+
+  it("同じ品の二度目・回数切れ・封のあと・範囲外は断られる", () => {
+    const g = toBidding();
+    const a = g.ids[0];
+    g.send(a, { t: "appraise", round: 1, lot: 0 });
+    g.send(a, { t: "appraise", round: 1, lot: 0 });
+    expect(g.last(a, "bidResult")).toMatchObject({ ok: false, message: "この品はもう鑑定しました" });
+    g.send(a, { t: "appraise", round: 1, lot: 5 });
+    expect(g.last(a, "bidResult")).toMatchObject({ ok: false });
+    g.send(a, { t: "appraise", round: 1, lot: 1 });
+    g.send(a, { t: "appraise", round: 1, lot: 2 });
+    expect(g.last(a, "secret")!.appraisalsLeft).toBe(0);
+    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[1], { t: "appraise", round: 1, lot: 0 });
+    expect(g.last(g.ids[1], "bidResult")).toMatchObject({ ok: false, message: "封をしたあとは鑑定できません" });
+  });
+
+  it("公開の表には誰がどの品を鑑定したかだけが載り、落札者には手に入れた品の真贋が届く", () => {
+    const g = toBidding();
+    g.send(g.ids[0], { t: "appraise", round: 1, lot: 2 });
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [3, 0, 0] });
+    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[2], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    const rv = g.phase();
+    if (rv.kind !== "reveal") throw new Error(rv.kind);
+    expect(rv.result.appraisedBy).toEqual({ [g.ids[0]]: [2], [g.ids[1]]: [], [g.ids[2]]: [] });
+    expect(g.last(g.ids[0], "secret")!.fakeItems).toHaveLength(1);
+    expect(JSON.stringify(g.last(g.ids[1], "room"))).not.toContain("fake");
+    // 次のラウンドでは鑑定の記録が空になる
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    expect(g.last(g.ids[0], "secret")).toMatchObject({ appraisalsLeft: 2, appraised: [] });
+  });
+
+  it("贋作は得点にならず、結末で全員に公開される", () => {
+    // 全員が毎ラウンド1品目に入札して(同額にならないよう P1 だけ)品を集め、結末の贋作の数を確かめる
+    const g = toBidding(2, 4);
+    for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
+      g.send(g.ids[0], { t: "bid", round: r, amounts: [1, 1, 1] });
+      g.send(g.ids[1], { t: "bid", round: r, amounts: [0, 0, 0] });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    const fin = g.last(g.ids[1], "finale")!.result;
+    const p1 = fin.scores.find((s) => s.playerId === g.ids[0])!;
+    const secret = g.last(g.ids[0], "secret")!;
+    const room = g.last(g.ids[0], "room")!;
+    const items = room.players.find((p) => p.id === g.ids[0])!.items;
+    expect(p1.fakes).toEqual(items.filter((_, i) => secret.fakeItems[i]));
+    expect(p1.score).toBe(scoreHand(p1.orders, items.filter((_, i) => !secret.fakeItems[i]), p1.coins).score);
   });
 });

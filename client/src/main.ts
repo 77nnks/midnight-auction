@@ -22,6 +22,7 @@ const state = {
   code: "",
   room: null as Room | null,
   orders: [] as Order[],
+  secret: null as Extract<ServerMsg, { t: "secret" }> | null, // 自分だけの真贋の情報
   finale: null as FinaleResult | null,
   clockOffset: 0,
   error: "",
@@ -161,6 +162,7 @@ function leaveRoom() {
   state.conn = null;
   state.room = null;
   state.orders = [];
+  state.secret = null;
   state.finale = null;
   state.screen = "title";
   forgetLastRoom();
@@ -180,6 +182,9 @@ function onMessage(msg: ServerMsg) {
       break;
     case "orders":
       state.orders = msg.orders;
+      break;
+    case "secret":
+      state.secret = msg;
       break;
     case "bidResult":
       state.bidError = msg.ok ? "" : (msg.message ?? "入札できませんでした");
@@ -205,7 +210,11 @@ function playersBar(room: Room): string {
       return `<div class="player${p.id === state.playerId ? " me" : ""}${p.connected ? "" : " off"}">
         <b>${p.isHost ? "👑 " : ""}${esc(p.name)}</b>
         <span class="coins">金貨 ${p.coins}</span>
-        <span class="items">${p.items.map((k) => ITEM_LABEL[k]).join("・") || "—"}</span>
+        <span class="items">${
+          p.items
+            .map((k, i) => (p.id === state.playerId && state.secret?.fakeItems[i] ? `<s class="my-fake" title="贋作(あなたにだけ見えています)">${ITEM_LABEL[k]}</s>` : ITEM_LABEL[k]))
+            .join("・") || "—"
+        }</span>
         ${sealed ? `<span class="tag">封</span>` : ""}${ready ? `<span class="tag">OK</span>` : ""}
       </div>`;
     })
@@ -241,6 +250,7 @@ function renderRoom() {
       <h2>開幕</h2>
       <p>毎ラウンド3品が出品されます。持っている金貨を好きに割り振って「封をする」と、全員の入札が同時に公開されます。</p>
       <p>いちばん高い人が落札して払います。<b>最高額が同額なら流れて、誰も払いません。</b>全8ラウンド、毎ラウンド金貨+2枚。</p>
+      <p>山には各種類1点ずつ<b>贋作</b>が混ざっています。贋作は注文書にも余り物にもならず、落札した本人にだけ明かされます。入札中に品を選んで<b>鑑定</b>すると、真贋が自分にだけわかります(1試合3回)。</p>
       <p>第2ラウンドからは毎回「今夜の趣向」が1つ明かされ、その夜だけきまりが変わります(次点払い・全員払い・覆いの品 など)。</p>
       <p>得点 = 仕上がった注文書の点 + 使わなかった品1つ1点 + 残った金貨3枚で1点</p>
       <button class="ready-btn"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>準備OK</button>
@@ -254,9 +264,11 @@ function renderRoom() {
       <div class="lots">${ph.lots
         .map(
           (k, i) => `<label class="lot${k ? "" : " veiled"}">${k ? `${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>` : `覆いの品<small>(中身は公開まで不明)</small>`}${lotNote(ph.twist, i)}
+            ${appraiseControl(k, i, sealed)}
             <input class="bid-input" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}></label>`,
         )
         .join("")}</div>
+      <p class="appraisals-left">鑑定 残り${state.secret?.appraisalsLeft ?? 0}回</p>
       ${sealed ? `<p class="sealed">封をしました。ほかの人を待っています。</p>` : `<button class="seal">封をする</button> <span class="sum"></span>`}
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
     </div>`;
@@ -282,7 +294,10 @@ function renderRoom() {
         .map(
           (id) =>
             `<tr><td>${esc(nameOf(id))}</td>${r.bids[id]
-              .map((a, i) => `<td class="${r.winners[i] === id ? "win" : ""}${voidBid(a) ? " void" : ""}">${a}</td>`)
+              .map(
+                (a, i) =>
+                  `<td class="${r.winners[i] === id ? "win" : ""}${voidBid(a) ? " void" : ""}">${a}${r.appraisedBy[id]?.includes(i) ? `<span class="appraised-mark" title="鑑定した">鑑</span>` : ""}</td>`,
+              )
               .join("")}</tr>`,
         )
         .join("")}
@@ -298,6 +313,7 @@ function renderRoom() {
       .map(
         (s, i) => `<div class="score-row"><b>${i + 1}位 ${esc(s.name)} ${s.score}点</b>
           <small>注文書 ${s.orderPoints}点 / 余った品 ${s.leftoverItems}点 / 金貨 ${s.coins}枚</small>
+          <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => ITEM_LABEL[k]).join("・") : "なし"}</div>
           <div>${s.orders.map((o) => `${s.completed.includes(o.id) ? "✔" : "✘"} ${esc(o.name)}(${needsText(o)})`).join("<br>")}</div></div>`,
       )
       .join("")}
@@ -320,10 +336,26 @@ function renderRoom() {
     }),
   );
   updateSum();
+  ui.querySelectorAll<HTMLButtonElement>(".appraise").forEach((b) =>
+    b.addEventListener("click", (ev) => {
+      ev.preventDefault(); // label の中なので入力欄に移らないように
+      if (ph.kind !== "bidding") return;
+      b.disabled = true;
+      state.conn?.send({ t: "appraise", round: ph.round, lot: Number(b.dataset.i) });
+    }),
+  );
   ui.querySelector(".seal")?.addEventListener("click", () => {
     if (ph.kind !== "bidding") return;
     state.conn?.send({ t: "bid", round: ph.round, amounts: inputs.map((x) => Math.max(0, Math.floor(Number(x.value) || 0))) });
   });
+}
+
+/** 入札中の品ごとの鑑定ボタン、または鑑定の結果 */
+function appraiseControl(kind: ItemKind | null, i: number, sealed: boolean): string {
+  const done = state.secret?.appraised.find((a) => a.lot === i);
+  if (done) return `<span class="appraisal-result ${done.fake ? "fake" : "real"}">${done.fake ? "鑑定: 贋作" : "鑑定: 真作"}</span>`;
+  if (!kind || sealed || (state.secret?.appraisalsLeft ?? 0) <= 0) return "";
+  return `<button class="appraise" data-i="${i}" type="button">鑑定する</button>`;
 }
 
 /** 趣向がかかる品に付ける小さな印 */
