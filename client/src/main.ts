@@ -558,6 +558,7 @@ function bindBidding(room: Room) {
       choose(el);
     });
     el.addEventListener("keydown", (ev) => {
+      if (ev.target !== el) return; // 中の「鑑定する」ボタンのキー操作は、そのボタンに任せる
       if (ev.key === "Enter" || ev.key === " ") {
         ev.preventDefault();
         choose(el);
