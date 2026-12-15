@@ -19,6 +19,8 @@ server/                  Cloudflare Worker と Durable Object
   src/index.ts           部屋コード発行(POST /rooms)と WebSocket(/rooms/:code/ws)
   src/game/game.ts       1部屋分の進行(待合室→開幕→競り×8(入札→公開)→結末)、落札の決め方、入札の確認
   src/game/orders.ts     注文書の一覧、出品の山、結末の得点計算
+  src/game/cpu.ts        1人モードのCPUの古物商(見習い・古物商・目利き)の入札の決め方
+  src/game/solo.ts       1人モード: 人間1人とCPUで Game を手元で動かす(クライアントから使う)
   test/                  vitest のテスト
   scripts/smoke.mjs      動いているサーバーで2〜4人のボットが通しプレイする確認用
   scripts/check-worker.mjs  公開先の /health と Wrangler のデプロイ結果を照合
@@ -28,7 +30,7 @@ client/                  Tauri アプリ
   src/prefs.ts           設定(画質)。localStorage の ma.settings
   src/net.ts             中継サーバーとの通信と再接続
   src-tauri/             Rust 側(ウィンドウを開くだけ)
-e2e/                     Playwright のブラウザ自動プレイ(タイトル、2人で8ラウンド)
+e2e/                     Playwright のブラウザ自動プレイ(タイトル、1人モード、2人で8ラウンド)
 ```
 
 ## 開発
@@ -73,5 +75,4 @@ node e2e/run.mjs                                  # ブラウザ自動プレイ(
 
 ## 次にやること
 
-- 1人モード(CPUの古物商)。前作の `client/src/local.ts` と同じく、`server/src/game` を手元で動かす
 - 3Dの素材(ローポリの品・古物商・競り場)と公開の演出(札がめくれる、槌、金貨)

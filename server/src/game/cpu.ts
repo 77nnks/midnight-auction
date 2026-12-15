@@ -1,0 +1,127 @@
+// 1人モードの CPU の古物商。
+// 自分の注文書・持ち物・金貨と、公開情報(出品・山の残り・ほかの人の持ち物)だけを見て入札する。
+// 入札の決め方(decideBid)は乱数を渡せば結果が決まる形にして、テストできるようにしている。
+import { ITEM_KINDS, type ItemKind, type Order, type PlayerInfo, type ServerMsg, type ClientMsg } from "../../../shared/src/protocol";
+import { countItems } from "./orders";
+import type { Rng } from "./rng";
+
+export type CpuLevel = "novice" | "dealer" | "expert";
+
+export const CPU_LEVEL_LABEL: Record<CpuLevel, string> = {
+  novice: "見習い",
+  dealer: "古物商",
+  expert: "目利き",
+};
+
+export interface BidView {
+  orders: Order[];
+  me: PlayerInfo;
+  others: PlayerInfo[];
+  lots: ItemKind[];
+  deckLeft: Record<ItemKind, number>;
+  round: number;
+  totalRounds: number;
+}
+
+/** 注文書を仕上げるのに、あといくつ足りないか(種類ごと) */
+function missing(order: Order, have: Record<ItemKind, number>): Record<ItemKind, number> {
+  const m = countItems([]);
+  for (const [k, n] of Object.entries(order.needs) as [ItemKind, number][]) m[k] = Math.max(0, n - have[k]);
+  return m;
+}
+
+/**
+ * 品ごとの「自分にとっての値打ち」(点)。
+ * まだ仕上げられる注文書に要る品は、その注文書の点を足りない数で割った分。どの品も余れば1点。
+ */
+export function itemValues(v: BidView): number[] {
+  const have = countItems(v.me.items);
+  const onTable = countItems(v.lots);
+  return v.lots.map((k) => {
+    let value = 1;
+    for (const o of v.orders) {
+      const m = missing(o, have);
+      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
+      if (total === 0 || m[k] === 0) continue;
+      // 山と今回の出品を合わせても足りない注文書は諦める
+      if (ITEM_KINDS.some((x) => m[x] > v.deckLeft[x] + onTable[x])) continue;
+      value += o.points / total;
+    }
+    return value;
+  });
+}
+
+/** ほかの人が集めていそうな品(2つ以上持っている種類)。目利きはここに競りかける */
+function rivalsCollect(others: PlayerInfo[]): Set<ItemKind> {
+  const s = new Set<ItemKind>();
+  for (const p of others) {
+    const c = countItems(p.items);
+    for (const k of ITEM_KINDS) if (c[k] >= 2 && p.coins > 0) s.add(k);
+  }
+  return s;
+}
+
+/** 3品への入札額を決める。合計は必ず持っている金貨以内 */
+export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
+  const values = itemValues(v);
+  const roundsLeft = v.totalRounds - v.round + 1;
+  const rivals = rivalsCollect(v.others);
+  let bids = values.map((val, i) => {
+    let b: number;
+    if (level === "novice") {
+      // 注文書に要る品だけ。額はおおまかで、ばらつきが大きい
+      if (val <= 1) return 0;
+      b = val * (0.5 + rng());
+    } else {
+      b = val * (0.9 + rng() * 0.3);
+      if (val <= 1) b = rng() < 0.3 ? 1 : 0; // 余り物は安く拾うことがある
+      if (level === "expert" && rivals.has(v.lots[i])) b += val > 1 ? 2 : 1 + rng() * 2; // 相手の本命に競りかける
+    }
+    return Math.max(0, Math.round(b));
+  });
+  // 使ってよい額: 残りラウンドに配分する(最後のほうほど使い切る)。見習いは配分を考えない
+  const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
+  const sum = bids.reduce((s, b) => s + b, 0);
+  if (sum > budget) bids = bids.map((b) => Math.floor((b * budget) / sum));
+  return bids;
+}
+
+/** CPU 1人分。Game から届くメッセージを受けて、少し間を置いて入札・「次へ」を送る */
+export class CpuAgent {
+  private orders: Order[] = [];
+  private phaseKey = "";
+
+  constructor(
+    readonly id: string,
+    private level: CpuLevel,
+    private act: (msg: ClientMsg) => void,
+    private schedule: (ms: number, fn: () => void) => void,
+    private rng: Rng,
+  ) {}
+
+  onMessage(msg: ServerMsg) {
+    if (msg.t === "orders") this.orders = msg.orders;
+    if (msg.t !== "room") return;
+    const ph = msg.phase;
+    const key = `${ph.kind}:${"round" in ph ? ph.round : ""}`;
+    if (key === this.phaseKey) return; // 準備状態などの再通知では動かない
+    this.phaseKey = key;
+    if (ph.kind === "intro" || ph.kind === "reveal") this.schedule(800 + this.rng() * 1200, () => this.act({ t: "ready" }));
+    if (ph.kind === "bidding") {
+      const me = msg.players.find((p) => p.id === this.id);
+      if (!me) return;
+      const view: BidView = {
+        orders: this.orders,
+        me,
+        others: msg.players.filter((p) => p.id !== this.id),
+        lots: ph.lots,
+        deckLeft: msg.deckLeft,
+        round: ph.round,
+        totalRounds: ph.totalRounds,
+      };
+      const amounts = decideBid(view, this.level, this.rng);
+      // 考えているふりの間(締切より十分短く)
+      this.schedule(2000 + this.rng() * 5000, () => this.act({ t: "bid", round: ph.round, amounts }));
+    }
+  }
+}
