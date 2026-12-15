@@ -17,9 +17,23 @@ export async function run() {
     await p.click(".start");
     await p.waitForSelector(".intro");
     check((await p.$$(".my-orders .order")).length === 2, "注文書が2枚見える");
+    check((await p.$$(".my-orders .need")).length >= 4, "注文書に必要な品が1つずつ枠で見える");
+    // 遊び方はいつでも開いて閉じられる
+    await p.click(".help-btn");
+    await p.waitForSelector(".help-overlay");
+    await p.click(".help-close");
+    check((await p.$(".help-overlay")) === null, "遊び方を開いて閉じられる");
     await p.click(".ready-btn");
     for (let r = 1; r <= 8; r++) {
       await p.waitForSelector(".bidding", { timeout: 15000 });
+      if (r === 1) {
+        // ＋ボタンで入札額を上げると、残りの金貨が減って見える
+        await p.waitForSelector(".bidding .seal");
+        await p.click(".step.plus >> nth=2");
+        check((await p.inputValue(".bid-input >> nth=2")) === "1", "＋ボタンで入札額が1枚上がる");
+        check((await p.textContent(".sum")).includes("残り 14枚"), "残りの金貨が出る");
+        await shot(p, "00-bidding");
+      }
       await bidAndSeal(p, [1, 1, 0]);
       await p.waitForSelector(".reveal", { timeout: 15000 });
       if (r === 1) await shot(p, "01-reveal");

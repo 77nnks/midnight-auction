@@ -1,6 +1,6 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
-import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, RESERVE_MIN, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage, type Mood, type Person } from "./stage";
@@ -45,6 +45,11 @@ function esc(s: string): string {
 /** 品のアイコン(ChatGPTで作った絵。読み込めないときは名前だけ見える) */
 function icon(kind: ItemKind, cls = "icon"): string {
   return `<img class="${cls}" src="/icons/${kind}.png" alt="" draggable="false">`;
+}
+
+/** 画面用の小さな記号(金貨・封・ルーペ・注文書) */
+function uiIcon(name: "coin" | "seal" | "loupe" | "scroll"): string {
+  return `<img class="ui-icon" src="/icons/ui-${name}.png" alt="" draggable="false">`;
 }
 
 /** 自分の落札品のうち真作だけを種類ごとに数える(贋作は注文書に使えない) */
@@ -267,7 +272,7 @@ function playersBar(room: Room): string {
             : "";
       return `<div class="player${p.id === state.playerId ? " me" : ""}${p.connected ? "" : " off"}">
         <div class="player-head"><b>${p.isHost ? "👑 " : ""}${esc(p.name)}${p.id === state.playerId ? "(あなた)" : ""}</b>${status}</div>
-        <div class="player-body"><span class="coins" title="持っている金貨">🪙 ${p.coins}</span>${itemChips(p)}</div>
+        <div class="player-body"><span class="coins" title="持っている金貨">${uiIcon("coin")}${p.coins}</span>${itemChips(p)}</div>
       </div>`;
     })
     .join("")}</div>`;
@@ -295,11 +300,11 @@ function ordersPanel(): string {
       <div class="order-state">${done ? "✔ そろった!" : `あと${missing}点 (${parts.map((x) => `${ITEM_LABEL[x.k]}${x.got}/${x.n}`).join("・")})`}</div>
     </div>`;
   });
-  return `<div class="my-orders"><h3>📜 あなたの注文書 <small>自分だけに見えています</small></h3>${rows.join("")}
+  return `<div class="my-orders"><h3>${uiIcon("scroll")}あなたの注文書 <small>自分だけに見えています</small></h3>${rows.join("")}
     <p class="score-hint">得点 = そろった注文書の点 + 余った品1つ1点 + 金貨3枚で1点</p></div>`;
 }
 
-const TWIST_ICON: Record<TwistKind, string> = { quiet: "🌙", centerpiece: "⭐", secondPrice: "🥈", allPay: "💸", reserve: "🏷️", veiled: "🎁", patron: "🎉" };
+const TWIST_ICON: Record<TwistKind, string> = { quiet: "🌙", centerpiece: "⭐", veiled: "🎁", patron: "🎉" };
 
 function twistBanner(twist: TwistKind): string {
   const t = TWIST_INFO[twist];
@@ -310,14 +315,14 @@ function helpOverlay(): string {
   return `<div class="help-overlay"><div class="panel help">
     <h2>遊び方</h2>
     <ol class="steps">
-      <li><img src="/art/step-orders.png" alt=""><div><b>注文書の品を集める</b><span>はじめに秘密の注文書が2枚配られます。書かれた品をそろえると高い点になります。</span></div></li>
-      <li><img src="/art/step-bid.png" alt=""><div><b>伏せて入札</b><span>毎ラウンド3品。金貨を好きに割り振って「封をする」。ほかの人の額は見えません。</span></div></li>
-      <li><img src="/art/step-reveal.png" alt=""><div><b>一斉に公開</b><span>いちばん高い人が落札して払います。<b>同額なら流れて誰も払いません。</b></span></div></li>
+      <li><img src="/art/step-orders.jpg" alt=""><div><b>注文書の品を集める</b><span>はじめに秘密の注文書が2枚配られます。書かれた品をそろえると高い点になります。</span></div></li>
+      <li><img src="/art/step-bid.jpg" alt=""><div><b>伏せて入札</b><span>毎ラウンド3品。金貨を好きに割り振って「封をする」。ほかの人の額は見えません。</span></div></li>
+      <li><img src="/art/step-reveal.jpg" alt=""><div><b>一斉に公開</b><span>いちばん高い人が落札して払います。<b>同額なら流れて誰も払いません。</b></span></div></li>
     </ol>
     <ul class="rules-list">
       <li>全8ラウンド。毎ラウンドの終わりに金貨+2枚。</li>
       <li>山には各種類1点ずつ<b>贋作</b>。贋作は点になりません。入札中に「鑑定する」を押すと、その品の真贋が自分にだけわかります(1試合3回)。</li>
-      <li>第2ラウンドからは毎回「今夜の趣向」で、その夜だけきまりが変わります。</li>
+      <li>第2ラウンドからは毎回「今夜の趣向」(目玉の一品・覆いの品・後援者の祝儀・静かな夜のどれか)で、その夜だけきまりが変わります。</li>
       <li>得点 = そろった注文書の点 + 余った品1つ1点 + 残った金貨3枚で1点</li>
     </ul>
     <button class="help-close">閉じる</button>
@@ -350,9 +355,9 @@ function renderRoom() {
     body = `<div class="panel intro">
       <h2>開幕: 遊び方</h2>
       <ol class="steps">
-        <li><img src="/art/step-orders.png" alt=""><div><b>① 注文書の品を集める</b><span>下の注文書に書かれた品をそろえると高い点になります。注文書は自分にしか見えません。</span></div></li>
-        <li><img src="/art/step-bid.png" alt=""><div><b>② 伏せて入札</b><span>毎ラウンド3品。金貨を割り振って「封をする」。</span></div></li>
-        <li><img src="/art/step-reveal.png" alt=""><div><b>③ 一斉に公開</b><span>いちばん高い人が落札して払う。<b>同額なら流れて誰も払わない。</b></span></div></li>
+        <li><img src="/art/step-orders.jpg" alt=""><div><b>① 注文書の品を集める</b><span>注文書に書かれた品をそろえると高い点になります。注文書は自分にしか見えません。</span></div></li>
+        <li><img src="/art/step-bid.jpg" alt=""><div><b>② 伏せて入札</b><span>毎ラウンド3品。金貨を割り振って「封をする」。</span></div></li>
+        <li><img src="/art/step-reveal.jpg" alt=""><div><b>③ 一斉に公開</b><span>いちばん高い人が落札して払う。<b>同額なら流れて誰も払わない。</b></span></div></li>
       </ol>
       <p class="intro-more">全8ラウンド、毎ラウンド金貨+2枚。贋作・鑑定・今夜の趣向は、出てきたときに画面で説明します。右上の「遊び方」でいつでも見直せます。</p>
       <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>わかった、始めよう</button>
@@ -376,15 +381,14 @@ function renderRoom() {
         )
         .join("")}</div>
       <div class="bid-foot">
-        <span class="appraisals-left" title="品を選んで鑑定すると、真作か贋作かが自分にだけわかります">🔍 鑑定 残り${state.secret?.appraisalsLeft ?? 0}回 <small>(山には贋作が混ざっていて、贋作は点になりません)</small></span>
-        ${sealed ? `<p class="sealed">✉ 封をしました。あと${waiting}人を待っています。</p>` : `<span class="sum"></span><button class="seal primary">封をする</button>`}
+        <span class="appraisals-left" title="品を選んで鑑定すると、真作か贋作かが自分にだけわかります">${uiIcon("loupe")}鑑定 残り${state.secret?.appraisalsLeft ?? 0}回 <small>(山には贋作が混ざっていて、贋作は点になりません)</small></span>
+        ${sealed ? `<p class="sealed">${uiIcon("seal")}封をしました。あと${waiting}人を待っています。</p>` : `<span class="sum"></span><button class="seal primary">封をする</button>`}
       </div>
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
     </div>`;
   } else if (ph.kind === "reveal") {
     const r = ph.result;
     const bidders = Object.keys(r.bids);
-    const voidBid = (a: number) => ph.twist === "reserve" && a > 0 && a < RESERVE_MIN;
     const mine = state.playerId ?? "";
     const myParts: string[] = [];
     if (r.gained[mine]?.length) myParts.push(`${r.gained[mine].map((k) => ITEM_LABEL[k]).join("・")}を手に入れた`);
@@ -413,7 +417,7 @@ function renderRoom() {
         })
         .join("")}</div>
       <p class="my-result">${myParts.length ? `あなた: ${myParts.join("、")}` : "あなたはこのラウンド何も落札しませんでした。"}</p>
-      <details class="bid-table" open><summary>全員の入札額</summary>
+      <details class="bid-table"><summary>全員の入札額</summary>
       <table><tr><th></th>${ph.lots.map((k) => `<th>${ITEM_LABEL[k]}</th>`).join("")}</tr>
       ${bidders
         .map(
@@ -421,7 +425,7 @@ function renderRoom() {
             `<tr${id === mine ? ` class="me"` : ""}><td>${esc(nameOf(id))}</td>${r.bids[id]
               .map(
                 (a, i) =>
-                  `<td class="${r.winners[i] === id ? "win" : ""}${voidBid(a) ? " void" : ""}">${a}${r.appraisedBy[id]?.includes(i) ? `<span class="appraised-mark" title="この品を鑑定した">鑑</span>` : ""}</td>`,
+                  `<td class="${r.winners[i] === id ? "win" : ""}">${a}${r.appraisedBy[id]?.includes(i) ? `<span class="appraised-mark" title="この品を鑑定した">鑑</span>` : ""}</td>`,
               )
               .join("")}</tr>`,
         )
@@ -513,15 +517,15 @@ function bindHelp() {
 /** 入札中の品ごとの鑑定ボタン、または鑑定の結果 */
 function appraiseControl(kind: ItemKind | null, i: number, sealed: boolean): string {
   const done = state.secret?.appraised.find((a) => a.lot === i);
-  if (done) return `<span class="appraisal-result ${done.fake ? "fake" : "real"}">${done.fake ? "🔍 鑑定: 贋作(点にならない)" : "🔍 鑑定: 真作"}</span>`;
+  if (done) return `<span class="appraisal-result ${done.fake ? "fake" : "real"}">${done.fake ? "鑑定: 贋作(点にならない)" : "鑑定: 真作"}</span>`;
   if (!kind || sealed || (state.secret?.appraisalsLeft ?? 0) <= 0) return "";
-  return `<button class="appraise" data-i="${i}" type="button">🔍 鑑定する</button>`;
+  return `<button class="appraise" data-i="${i}" type="button">${uiIcon("loupe")}鑑定する</button>`;
 }
 
 /** 趣向がかかる品に付ける小さな印 */
 function lotNote(twist: TwistKind, i: number): string {
   if (twist === "centerpiece" && i === 0) return `<em class="lot-note">⭐ 目玉: 2点もらえる</em>`;
-  if (twist === "allPay" && i === 2) return `<em class="lot-note">💸 全員払い</em>`;
+  if (twist === "veiled" && i === 2) return `<em class="lot-note">🎁 覆いの品</em>`;
   return "";
 }
 

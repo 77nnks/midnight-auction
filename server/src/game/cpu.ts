@@ -3,7 +3,6 @@
 // 入札の決め方(decideBid)は乱数を渡せば結果が決まる形にして、テストできるようにしている。
 import {
   ITEM_KINDS,
-  RESERVE_MIN,
   type ClientMsg,
   type ItemKind,
   type Order,
@@ -13,7 +12,7 @@ import {
 } from "../../../shared/src/protocol";
 import { countItems } from "./orders";
 import type { Rng } from "./rng";
-import { ALLPAY_LOT, CENTERPIECE_LOT } from "./twists";
+import { CENTERPIECE_LOT } from "./twists";
 
 export type CpuLevel = "novice" | "dealer" | "expert";
 
@@ -108,40 +107,16 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
       b = val * (0.9 + rng() * 0.3);
       if (val <= 1) b = rng() < 0.3 ? 1 : 0; // 余り物は安く拾うことがある
       if (level === "expert" && rivals.has(v.lots[i])) b += val > 1 ? 2 : 1 + rng() * 2; // 相手の本命に競りかける
-      // 次点払いは自分の額を払わないので強気に。全員払いの品は負けても払うので控えめに
-      if (v.twist === "secondPrice") b *= 1.3;
-      if (v.twist === "allPay" && i === ALLPAY_LOT) b *= val > 1 ? 0.6 : 0;
     }
-    b = Math.max(0, Math.round(b));
-    // 最低値の札: 数えられない額は出さない(本当に欲しければ最低額まで上げる)
-    if (v.twist === "reserve" && b > 0 && b < RESERVE_MIN) b = level !== "novice" && val >= RESERVE_MIN ? RESERVE_MIN : 0;
-    return b;
+    return Math.max(0, Math.round(b));
   });
   // 使ってよい額: 残りラウンドに配分する(最後のほうほど使い切る)。見習いは配分を考えない
   const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
   const sum = bids.reduce((s, b) => s + b, 0);
   if (sum > budget) bids = bids.map((b) => Math.floor((b * budget) / sum));
-  if (v.twist === "reserve") bids = fitReserve(bids, values, budget);
   return bids;
 }
 
-/**
- * 最低値の札の夜: 予算で縮めて最低額を割った入札は数えられないので、
- * 値打ちの高い品から順に最低額まで戻し、予算に収まらない品はあきらめて0枚にする
- */
-function fitReserve(bids: number[], values: number[], budget: number): number[] {
-  const out = [...bids];
-  const order = out.map((_, i) => i).sort((a, b) => values[b] - values[a]);
-  let spent = out.reduce((s, b) => s + (b >= RESERVE_MIN ? b : 0), 0);
-  for (const i of order) {
-    if (out[i] === 0 || out[i] >= RESERVE_MIN) continue;
-    if (spent + RESERVE_MIN <= budget) {
-      out[i] = RESERVE_MIN;
-      spent += RESERVE_MIN;
-    } else out[i] = 0;
-  }
-  return out;
-}
 
 /**
  * 鑑定する品を選ぶ。見習いは鑑定しない。値打ちの高い見えている品で、使い切らないよう残りラウンドに配分する。
