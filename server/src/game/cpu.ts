@@ -29,6 +29,10 @@ export interface BidView {
   others: PlayerInfo[];
   lots: (ItemKind | null)[]; // null は覆いの品
   twist: TwistKind;
+  /** 自分の落札品(me.items と同じ並び)が贋作かどうか。省くと全部真作とみなす */
+  fakeItems?: boolean[];
+  /** 今のラウンドで鑑定した品と結果 */
+  appraised?: { lot: number; fake: boolean }[];
   deckLeft: Record<ItemKind, number>;
   round: number;
   totalRounds: number;
@@ -46,7 +50,8 @@ function missing(order: Order, have: Record<ItemKind, number>): Record<ItemKind,
  * まだ仕上げられる注文書に要る品は、その注文書の点を足りない数で割った分。どの品も余れば1点。
  */
 export function itemValues(v: BidView): number[] {
-  const have = countItems(v.me.items);
+  // 贋作とわかっている手持ちは数えない
+  const have = countItems(v.me.items.filter((_, i) => !v.fakeItems?.[i]));
   const known = v.lots.filter((k): k is ItemKind => k !== null);
   const onTable = countItems(known);
   const valueOf = (k: ItemKind) => {
@@ -61,7 +66,9 @@ export function itemValues(v: BidView): number[] {
     }
     return value;
   };
-  return v.lots.map((k) => {
+  return v.lots.map((k, i) => {
+    const check = v.appraised?.find((a) => a.lot === i);
+    if (check?.fake) return 0; // 鑑定で贋作とわかった品には値打ちがない
     if (k !== null) return valueOf(k);
     // 覆いの品: 山に残っている品の割合で見込む
     const total = ITEM_KINDS.reduce((s, x) => s + v.deckLeft[x], 0);
@@ -82,11 +89,15 @@ function rivalsCollect(others: PlayerInfo[]): Set<ItemKind | null> {
 
 /** 3品への入札額を決める。合計は必ず持っている金貨以内 */
 export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
-  const values = itemValues(v);
+  // 鑑定していない品は贋作かもしれない(山の1/5ほど)ので、見習い以外は少し割り引く(余り物の1点はそのまま)
+  const values = itemValues(v).map((val, i) =>
+    level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i) ? Math.max(1, val * 0.85) : val,
+  );
   const roundsLeft = v.totalRounds - v.round + 1;
   const rivals = rivalsCollect(v.others);
   let bids = values.map((val, i) => {
     let b: number;
+    if (val === 0) return 0;
     if (level === "novice") {
       // 注文書に要る品だけ。額はおおまかで、ばらつきが大きい。趣向はあまり気にしない
       if (val <= 1) return 0;
@@ -132,10 +143,28 @@ function fitReserve(bids: number[], values: number[], budget: number): number[] 
   return out;
 }
 
+/**
+ * 鑑定する品を選ぶ。見習いは鑑定しない。値打ちの高い見えている品で、使い切らないよう残りラウンドに配分する。
+ * 鑑定しないときは null
+ */
+export function chooseAppraisal(v: BidView, level: CpuLevel, appraisalsLeft: number, rng: Rng): number | null {
+  if (level === "novice" || appraisalsLeft <= 0) return null;
+  const values = itemValues({ ...v, appraised: [] });
+  let best = -1;
+  v.lots.forEach((k, i) => {
+    if (k !== null && (best < 0 || values[i] > values[best])) best = i;
+  });
+  if (best < 0 || values[best] < 3) return null; // 本命でない品に鑑定は使わない
+  const roundsLeft = v.totalRounds - v.round + 1;
+  return rng() < Math.min(1, (appraisalsLeft / roundsLeft) * (level === "expert" ? 2 : 1.4)) ? best : null;
+}
+
 /** CPU 1人分。Game から届くメッセージを受けて、少し間を置いて入札・「次へ」を送る */
 export class CpuAgent {
   private orders: Order[] = [];
   private phaseKey = "";
+  private secret: Extract<ServerMsg, { t: "secret" }> = { t: "secret", appraisalsLeft: 0, appraised: [], fakeItems: [] };
+  private lastRoom: Extract<ServerMsg, { t: "room" }> | null = null;
 
   constructor(
     readonly id: string,
@@ -147,28 +176,45 @@ export class CpuAgent {
 
   onMessage(msg: ServerMsg) {
     if (msg.t === "orders") this.orders = msg.orders;
+    if (msg.t === "secret") this.secret = msg;
     if (msg.t !== "room") return;
+    this.lastRoom = msg;
     const ph = msg.phase;
     const key = `${ph.kind}:${"round" in ph ? ph.round : ""}`;
     if (key === this.phaseKey) return; // 準備状態などの再通知では動かない
     this.phaseKey = key;
     if (ph.kind === "intro" || ph.kind === "reveal") this.schedule(800 + this.rng() * 1200, () => this.act({ t: "ready" }));
     if (ph.kind === "bidding") {
-      const me = msg.players.find((p) => p.id === this.id);
-      if (!me) return;
-      const view: BidView = {
-        orders: this.orders,
-        me,
-        others: msg.players.filter((p) => p.id !== this.id),
-        lots: ph.lots,
-        twist: ph.twist,
-        deckLeft: msg.deckLeft,
-        round: ph.round,
-        totalRounds: ph.totalRounds,
-      };
-      const amounts = decideBid(view, this.level, this.rng);
-      // 考えているふりの間(締切より十分短く)
-      this.schedule(2000 + this.rng() * 5000, () => this.act({ t: "bid", round: ph.round, amounts }));
+      const view = this.view();
+      if (!view) return;
+      const lot = chooseAppraisal(view, this.level, this.secret.appraisalsLeft, this.rng);
+      if (lot !== null) this.schedule(800 + this.rng() * 1200, () => this.act({ t: "appraise", round: ph.round, lot }));
+      // 考えているふりの間(締切より十分短く)。鑑定の結果が届いてから決める
+      this.schedule(2500 + this.rng() * 4500, () => {
+        const v = this.view();
+        if (v && v.round === ph.round) this.act({ t: "bid", round: ph.round, amounts: decideBid(v, this.level, this.rng) });
+      });
     }
+  }
+
+  /** 最後に届いた状態と自分の秘密から、入札に使う見え方を作る */
+  private view(): BidView | null {
+    const msg = this.lastRoom;
+    const ph = msg?.phase;
+    if (!msg || ph?.kind !== "bidding") return null;
+    const me = msg.players.find((p) => p.id === this.id);
+    if (!me) return null;
+    return {
+      orders: this.orders,
+      me,
+      others: msg.players.filter((p) => p.id !== this.id),
+      lots: ph.lots,
+      twist: ph.twist,
+      fakeItems: this.secret.fakeItems,
+      appraised: this.secret.appraised,
+      deckLeft: msg.deckLeft,
+      round: ph.round,
+      totalRounds: ph.totalRounds,
+    };
   }
 }

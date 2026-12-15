@@ -41,12 +41,20 @@ export async function run() {
         await A.click(".bidding .seal");
         await A.waitForSelector(".bidding .error");
         check(true, "金貨を超える入札は断られる");
+        // 1品目を鑑定すると、結果が自分にだけ出て回数が減る
+        await A.click(".appraise >> nth=0");
+        await A.waitForSelector(".appraisal-result");
+        check((await A.textContent(".appraisals-left")).includes("残り2回"), "鑑定すると残りが2回になる");
+        check((await B.$(".appraisal-result")) === null, "鑑定の結果はほかの人には出ない");
       }
       await bidAndSeal(A, [1, 0, 0]);
       await bidAndSeal(B, [0, 1, 0]);
       await A.waitForSelector(".reveal");
       await B.waitForSelector(".reveal");
-      if (r === 1) await shot(A, "03-reveal");
+      if (r === 1) {
+        check((await B.$(".reveal .appraised-mark")) !== null, "公開の表に誰が鑑定したかが出る");
+        await shot(A, "03-reveal");
+      }
       await A.click(".ready-btn");
       await B.click(".ready-btn");
     }
@@ -54,6 +62,7 @@ export async function run() {
     await A.waitForSelector(".finale");
     await B.waitForSelector(".finale");
     check((await A.$$(".score-row")).length === 2, "結末に2人の得点が出る");
+    check((await A.$$(".finale .fakes")).length === 2, "結末で全員の贋作が公開される");
     await shot(A, "04-finale");
     await A.click(".rematch");
     await A.waitForSelector(".lobby");

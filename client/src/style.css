@@ -44,3 +44,12 @@ td.win { color: #120d18; background: #e8c372; font-weight: bold; }
 th .lot-note { margin-left: 4px; }
 td.void { text-decoration: line-through; opacity: 0.6; }
 .settle { margin: 0 0 10px; padding-left: 18px; font-size: 14px; }
+/* 贋作と鑑定 */
+.appraise { font-size: 13px; padding: 2px 8px; align-self: flex-start; background: #3d2a52; }
+.appraisal-result { font-size: 13px; border-radius: 4px; padding: 0 6px; align-self: flex-start; }
+.appraisal-result.real { background: #3f7d5a; }
+.appraisal-result.fake { background: #8a2f3a; }
+.appraisals-left { margin: 0 0 6px; font-size: 13px; opacity: 0.85; }
+.appraised-mark { margin-left: 4px; font-size: 11px; background: #c58be0; color: #120d18; border-radius: 3px; padding: 0 3px; }
+.my-fake { color: #ff9a9a; }
+.fakes { font-size: 13px; opacity: 0.85; }

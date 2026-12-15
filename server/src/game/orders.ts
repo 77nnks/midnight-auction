@@ -19,13 +19,20 @@ export const ORDER_POOL: readonly Order[] = [
 ];
 
 export const ITEMS_PER_KIND = 5;
+export const FAKES_PER_KIND = 1;
+
+/** 山の1点。fake は贋作(サーバーだけが知る) */
+export interface Piece {
+  kind: ItemKind;
+  fake: boolean;
+}
 export const ORDERS_PER_PLAYER = 2;
 
-/** 出品の山(各種類5点)を切って返す */
-export function makeDeck(rng: Rng): ItemKind[] {
+/** 出品の山(各種類5点、うち1点は贋作)を切って返す */
+export function makeDeck(rng: Rng): Piece[] {
   return shuffle(
     rng,
-    ITEM_KINDS.flatMap((k) => Array<ItemKind>(ITEMS_PER_KIND).fill(k)),
+    ITEM_KINDS.flatMap((kind) => Array.from({ length: ITEMS_PER_KIND }, (_, i) => ({ kind, fake: i < FAKES_PER_KIND }))),
   );
 }
 
@@ -44,6 +51,7 @@ export function countItems(items: readonly ItemKind[]): Record<ItemKind, number>
 /**
  * 結末の得点。仕上げる注文書の組み合わせ(使う品が重ならないもの)のうち、いちばん得点が高いものを選ぶ。
  * 得点 = 仕上がった注文書の点 + 使わなかった品1つにつき1点 + 残った金貨3枚につき1点
+ * items には真作だけを渡す(贋作は注文書にも余り物にもならない)
  */
 export function scoreHand(orders: readonly Order[], items: readonly ItemKind[], coins: number) {
   const have = countItems(items);
