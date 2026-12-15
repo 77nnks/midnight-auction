@@ -216,3 +216,44 @@ describe("1試合の進行", () => {
     expect(g.last(g.ids[2], "orders")!.orders).toHaveLength(2);
   });
 });
+
+describe("趣向の進行", () => {
+  it("入札の画面で趣向が全員に公開され、覆いの品は中身も山の残り数も漏れない", () => {
+    // 覆いの品が出るまでラウンドを進める
+    const g = setup(3, 3);
+    g.send(g.ids[0], { t: "start" });
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    let seen = false;
+    for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
+      const ph = g.phase();
+      if (ph.kind !== "bidding") throw new Error(ph.kind);
+      if (r === 1) expect(ph.twist).toBe("quiet");
+      if (ph.twist === "veiled") {
+        seen = true;
+        expect(ph.lots[2]).toBeNull();
+        const room = g.last(g.ids[0], "room")!;
+        const total = Object.values(room.deckLeft).reduce((s, n) => s + n, 0);
+        // 全員0枚なので目玉のおまけは出ない。山の残り = 30 - これまでの出品 - 見えている2品(覆いの品はまだ山に数える)
+        expect(total).toBe(30 - 3 * (r - 1) - 2);
+        for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+        const rv = g.phase();
+        if (rv.kind !== "reveal") throw new Error(rv.kind);
+        expect(rv.lots[2]).not.toBeNull();
+      } else for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    expect(seen).toBe(true);
+  });
+  it("趣向を切ると毎回静かな夜になる", () => {
+    const f = fakeIO(1);
+    const game = new Game("ABCD", f.io, { ...DEFAULT_RULES, twists: false });
+    const ids = [game.join("A") as string, game.join("B") as string];
+    game.handle(ids[0], { t: "start" });
+    for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
+      for (const id of ids) game.handle(id, { t: "ready" });
+      const ph = f.last(ids[0], "room")!.phase;
+      expect(ph).toMatchObject({ kind: "bidding", twist: "quiet" });
+      for (const id of ids) game.handle(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+    }
+  });
+});

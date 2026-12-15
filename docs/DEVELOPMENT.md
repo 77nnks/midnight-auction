@@ -54,7 +54,7 @@ node server/scripts/smoke.mjs http://localhost:8787 3   # 起動中のサーバ�
 node e2e/run.mjs                                  # ブラウザ自動プレイ(画面は e2e/out/)
 ```
 
-時間・金貨・ラウンド数などの数字は `server/src/game/game.ts` の `DEFAULT_RULES`、注文書は `server/src/game/orders.ts` の `ORDER_POOL` にまとめてあり、試作で調整する前提の仮の値です。
+時間・金貨・ラウンド数などの数字は `server/src/game/game.ts` の `DEFAULT_RULES`、注文書は `server/src/game/orders.ts` の `ORDER_POOL`、毎ラウンドの趣向は `server/src/game/twists.ts`(説明文は `shared/src/protocol.ts` の `TWIST_INFO`)にまとめてあり、試作で調整する前提の仮の値です。
 
 ## 配布の仕組み
 

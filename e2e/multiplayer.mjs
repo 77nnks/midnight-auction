@@ -31,6 +31,11 @@ export async function run() {
     for (let r = 1; r <= 8; r++) {
       await A.waitForSelector(".bidding");
       if (r === 1) {
+        check((await A.textContent(".bidding .twist")).includes("静かな夜"), "第1ラウンドの趣向は静かな夜");
+      } else {
+        check((await A.$(".bidding .twist")) !== null, `第${r}ラウンドの趣向が出る`);
+      }
+      if (r === 1) {
         // 持っている金貨を超える入札は断られる
         await A.fill(".bid-input >> nth=0", "99");
         await A.click(".bidding .seal");

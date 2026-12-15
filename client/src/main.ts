@@ -1,6 +1,6 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
-import { BANTO_ID, ITEM_LABEL, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, ITEM_LABEL, RESERVE_MIN, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage } from "./stage";
@@ -46,6 +46,11 @@ function needsText(o: Order): string {
 
 function secondsLeft(endsAt: number): number {
   return Math.max(0, Math.ceil((endsAt - (Date.now() + state.clockOffset)) / 1000));
+}
+
+function twistBanner(twist: TwistKind): string {
+  const t = TWIST_INFO[twist];
+  return `<div class="twist twist-${twist}"><b>今夜の趣向: ${t.name}</b><span>${t.text}</span></div>`;
 }
 
 function nameOf(id: string): string {
@@ -236,6 +241,7 @@ function renderRoom() {
       <h2>開幕</h2>
       <p>毎ラウンド3品が出品されます。持っている金貨を好きに割り振って「封をする」と、全員の入札が同時に公開されます。</p>
       <p>いちばん高い人が落札して払います。<b>最高額が同額なら流れて、誰も払いません。</b>全8ラウンド、毎ラウンド金貨+2枚。</p>
+      <p>第2ラウンドからは毎回「今夜の趣向」が1つ明かされ、その夜だけきまりが変わります(次点払い・全員払い・覆いの品 など)。</p>
       <p>得点 = 仕上がった注文書の点 + 使わなかった品1つ1点 + 残った金貨3枚で1点</p>
       <button class="ready-btn"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>準備OK</button>
       <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span>
@@ -244,9 +250,10 @@ function renderRoom() {
     const sealed = room.sealedIds.includes(state.playerId ?? "");
     body = `<div class="panel bidding">
       <h2>第${ph.round}/${ph.totalRounds}ラウンド 入札 <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></h2>
+      ${twistBanner(ph.twist)}
       <div class="lots">${ph.lots
         .map(
-          (k, i) => `<label class="lot">${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>
+          (k, i) => `<label class="lot${k ? "" : " veiled"}">${k ? `${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>` : `覆いの品<small>(中身は公開まで不明)</small>`}${lotNote(ph.twist, i)}
             <input class="bid-input" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}></label>`,
         )
         .join("")}</div>
@@ -254,19 +261,35 @@ function renderRoom() {
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
     </div>`;
   } else if (ph.kind === "reveal") {
-    const bidders = Object.keys(ph.result.bids);
+    const r = ph.result;
+    const bidders = Object.keys(r.bids);
+    const voidBid = (a: number) => ph.twist === "reserve" && a > 0 && a < RESERVE_MIN;
+    const notes = room.players
+      .filter((p) => (r.paid[p.id] ?? 0) > 0 || (r.gained[p.id]?.length ?? 0) > 0 || (r.bonus[p.id] ?? 0) > 0)
+      .map((p) => {
+        const parts = [];
+        if (r.gained[p.id]?.length) parts.push(`${r.gained[p.id].map((k) => ITEM_LABEL[k]).join("・")}を手に入れた`);
+        if (r.paid[p.id]) parts.push(`金貨${r.paid[p.id]}枚を払った`);
+        if (r.bonus[p.id]) parts.push(`祝儀で金貨+${r.bonus[p.id]}枚`);
+        return `<li class="settle-note">${esc(p.name)}: ${parts.join("、")}</li>`;
+      })
+      .join("");
     body = `<div class="panel reveal">
       <h2>第${ph.round}ラウンド 公開</h2>
-      <table><tr><th></th>${ph.lots.map((k) => `<th>${ITEM_LABEL[k]}</th>`).join("")}</tr>
+      ${twistBanner(ph.twist)}
+      <table><tr><th></th>${ph.lots.map((k, i) => `<th>${ITEM_LABEL[k]}${lotNote(ph.twist, i)}</th>`).join("")}</tr>
       ${bidders
         .map(
           (id) =>
-            `<tr><td>${esc(nameOf(id))}</td>${ph.result.bids[id].map((a, i) => `<td class="${ph.result.winners[i] === id ? "win" : ""}">${a}</td>`).join("")}</tr>`,
+            `<tr><td>${esc(nameOf(id))}</td>${r.bids[id]
+              .map((a, i) => `<td class="${r.winners[i] === id ? "win" : ""}${voidBid(a) ? " void" : ""}">${a}</td>`)
+              .join("")}</tr>`,
         )
         .join("")}
-      <tr class="result"><td>結果</td>${ph.result.winners
-        .map((w, i) => `<td>${w ? `${esc(nameOf(w))}が落札` : ph.result.tied[i] ? "同額で流れた" : "流れた"}</td>`)
+      <tr class="result"><td>結果</td>${r.winners
+        .map((w, i) => `<td>${w ? `${esc(nameOf(w))}が落札` : r.tied[i] ? "同額で流れた" : "流れた"}</td>`)
         .join("")}</tr></table>
+      ${notes ? `<ul class="settle">${notes}</ul>` : ""}
       <button class="ready-btn"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button>
       <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span>
     </div>`;
@@ -303,6 +326,13 @@ function renderRoom() {
   });
 }
 
+/** 趣向がかかる品に付ける小さな印 */
+function lotNote(twist: TwistKind, i: number): string {
+  if (twist === "centerpiece" && i === 0) return `<em class="lot-note">目玉(2点)</em>`;
+  if (twist === "allPay" && i === 2) return `<em class="lot-note">全員払い</em>`;
+  return "";
+}
+
 /** 段階が変わったときだけ舞台を動かす(準備状態の再通知では動かさない) */
 function syncStage(room: Room) {
   const ph = room.phase;
@@ -313,7 +343,7 @@ function syncStage(room: Room) {
     state.draft = ph.lots.map(() => 0);
     stage?.showLots(ph.lots);
   }
-  else if (ph.kind === "reveal") stage?.showReveal(ph.result.winners.map((w) => w !== null && w !== BANTO_ID));
+  else if (ph.kind === "reveal") stage?.showReveal(ph.lots, ph.result.winners.map((w) => w !== null && w !== BANTO_ID));
   else stage?.clear();
 }
 
