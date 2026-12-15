@@ -4,6 +4,7 @@ import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type Clie
 import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage, type Mood, type Person } from "./stage";
+import { HOWTO, TWIST_SHORT, howToCard, markHowToSeen, needsHowTo, pagerHtml, type HowToKind } from "./howto";
 import { startSolo } from "../../server/src/game/solo";
 import { CPU_LEVEL_LABEL, type CpuLevel } from "../../server/src/game/cpu";
 
@@ -29,6 +30,8 @@ const state = {
   bidError: "",
   lastStageKey: "",
   showHelp: false,
+  phaseShownAt: 0, // 段階が変わった時刻(登場の動きは変わった直後の描画だけで出す)
+  pages: {} as Record<string, number>, // ページ送りの画面ごとの今のページ
   draft: [0, 0, 0] as number[], // 入札の入力中の値(ほかの人が封をして画面が描き直されても消えないように)
 };
 
@@ -104,9 +107,8 @@ function renderTitle() {
   const q = getQuality();
   ui.innerHTML = `
     <div class="panel title">
-      <div class="title-head"><h1>闇の競り市</h1><button class="help-btn">遊び方</button></div>
-      <p class="sub">秘密の注文書の品を集める、伏せて入札する読み合いのパーティゲーム(2〜4人・約10分)</p>
-      <div class="title-items">${ITEM_KINDS.map((k) => icon(k)).join("")}</div>
+      <div class="title-art"><img src="/art/title.jpg" alt=""><h1>闇の競り市</h1></div>
+      <div class="title-head"><p class="sub">伏せて競る、読み合いの競り市 ・ 2〜4人 ・ 約10分</p><button class="help-btn">遊び方</button></div>
       <label class="name-row">あなたの名前 <input class="name" maxlength="12" value="${esc(localStorage.getItem("ma.name") ?? "")}" placeholder="古物商"></label>
       <div class="modes">
         <section class="mode">
@@ -128,6 +130,7 @@ function renderTitle() {
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
     </div>${state.showHelp ? helpOverlay() : ""}`;
   bindHelp();
+  bindPagers();
   const nameInput = ui.querySelector<HTMLInputElement>(".name")!;
   const name = () => {
     localStorage.setItem("ma.name", nameInput.value.trim());
@@ -306,35 +309,64 @@ function ordersPanel(): string {
           Array.from({ length: x.n }, (_, j) => `<span class="need${j < x.got ? " got" : ""}" title="${ITEM_LABEL[x.k]}">${icon(x.k)}</span>`).join(""),
         )
         .join("")}</div>
-      <div class="order-state">${done ? "✔ そろった!" : `あと${missing}点 (${parts.map((x) => `${ITEM_LABEL[x.k]}${x.got}/${x.n}`).join("・")})`}</div>
+      <div class="order-state">${done ? "✔ そろった!" : `あと${missing}点`}</div>
     </div>`;
   });
-  return `<div class="my-orders"><h3>${uiIcon("scroll")}あなたの注文書 <small>自分だけに見えています</small></h3>${rows.join("")}
-    <p class="score-hint">得点 = そろった注文書の点 + 余った品1つ1点 + 金貨3枚で1点</p></div>`;
+  return `<div class="my-orders"><h3>${uiIcon("scroll")}あなたの注文書 <small>🔒自分だけ</small></h3>${rows.join("")}
+    <p class="score-hint" title="得点 = そろった注文書の点 + 余った品1つ1点 + 金貨3枚で1点">${uiIcon("scroll")}の点 + 余った品×1 + ${uiIcon("coin")}3枚=1点</p></div>`;
 }
-
-const TWIST_ICON: Record<TwistKind, string> = { quiet: "🌙", centerpiece: "⭐", veiled: "🎁", patron: "🎉" };
 
 function twistBanner(twist: TwistKind): string {
   const t = TWIST_INFO[twist];
-  return `<div class="twist twist-${twist}"><span class="twist-icon">${TWIST_ICON[twist]}</span><div><b>今夜の趣向: ${t.name}</b><span>${t.text}</span></div></div>`;
+  return `<div class="twist twist-${twist}" title="${t.text}"><img class="twist-art" src="/art/twist-${twist}.jpg" alt=""><div><small>今夜の趣向</small><b>${t.name}</b><span>${TWIST_SHORT[twist]}</span></div></div>`;
+}
+
+/** 札を出すなら1枚だけ(同時にいくつも出すと読まれない) */
+function firstHowTo(kinds: (HowToKind | null)[]): string {
+  const k = kinds.find((x): x is HowToKind => !!x && needsHowTo(x));
+  return k ? howToCard(k) : "";
+}
+
+function pager(key: string, pages: { label: string; body: string }[]): string {
+  return pagerHtml(key, pages, state.pages[key] ?? 0);
+}
+
+function stepsHtml(): string {
+  return `<ol class="steps">
+    <li><img src="/art/step-orders.jpg" alt=""><b>① 注文書の品を集める</b></li>
+    <li><img src="/art/step-bid.jpg" alt=""><b>② 金貨を伏せて入札</b></li>
+    <li><img src="/art/step-reveal.jpg" alt=""><b>③ 一斉公開、最高額が落札</b></li>
+  </ol>`;
+}
+
+function rulePages(): { label: string; body: string }[] {
+  const twists = (["centerpiece", "veiled", "patron"] as const).map(
+    (k) => `<figure class="rule-card"><img src="${HOWTO[k].img}" alt=""><figcaption><b>${HOWTO[k].title}</b><span>${HOWTO[k].goal}</span></figcaption></figure>`,
+  );
+  return [
+    { label: "流れ", body: `${stepsHtml()}<p class="page-note">全8回 ・ 毎回 ${uiIcon("coin")}+2枚 ・ 同額は流れて誰も払わない</p>` },
+    {
+      label: "得点",
+      body: `<div class="score-rule">
+        <div>${uiIcon("scroll")}<b>そろった注文書</b><span>書かれた点</span></div>
+        <div><span class="icons">${icon("watch")}${icon("mask")}</span><b>余った品</b><span>1つ1点</span></div>
+        <div>${uiIcon("coin")}<b>残った金貨</b><span>3枚で1点</span></div>
+      </div>`,
+    },
+    {
+      label: "贋作",
+      body: `<div class="rule-pair"><figure class="rule-card"><img src="/art/real.png" alt=""><figcaption><b>真作</b><span>点になる</span></figcaption></figure>
+        <figure class="rule-card"><img src="/art/fake.png" alt=""><figcaption><b>贋作</b><span>0点。各種類に1点ずつ</span></figcaption></figure></div>
+        <p class="page-note">${uiIcon("loupe")}「鑑定する」で真贋が自分にだけわかる(1試合3回)</p>`,
+    },
+    { label: "趣向", body: `<div class="rule-cards">${twists.join("")}</div><p class="page-note">2回目から、毎回1つ。その夜だけきまりが変わる</p>` },
+  ];
 }
 
 function helpOverlay(): string {
   return `<div class="help-overlay"><div class="panel help">
-    <h2>遊び方</h2>
-    <ol class="steps">
-      <li><img src="/art/step-orders.jpg" alt=""><div><b>注文書の品を集める</b><span>はじめに秘密の注文書が2枚配られます。書かれた品をそろえると高い点になります。</span></div></li>
-      <li><img src="/art/step-bid.jpg" alt=""><div><b>伏せて入札</b><span>毎ラウンド3品。金貨を好きに割り振って「封をする」。ほかの人の額は見えません。</span></div></li>
-      <li><img src="/art/step-reveal.jpg" alt=""><div><b>一斉に公開</b><span>いちばん高い人が落札して払います。<b>同額なら流れて誰も払いません。</b></span></div></li>
-    </ol>
-    <ul class="rules-list">
-      <li>全8ラウンド。毎ラウンドの終わりに金貨+2枚。</li>
-      <li>山には各種類1点ずつ<b>贋作</b>。贋作は点になりません。入札中に「鑑定する」を押すと、その品の真贋が自分にだけわかります(1試合3回)。</li>
-      <li>第2ラウンドからは毎回「今夜の趣向」(目玉の一品・覆いの品・後援者の祝儀・静かな夜のどれか)で、その夜だけきまりが変わります。</li>
-      <li>得点 = そろった注文書の点 + 余った品1つ1点 + 残った金貨3枚で1点</li>
-    </ul>
-    <button class="help-close">閉じる</button>
+    <div class="phase-head"><h2>遊び方</h2><button class="help-close">閉じる</button></div>
+    ${pager("help", rulePages())}
   </div></div>`;
 }
 
@@ -362,15 +394,9 @@ function renderRoom() {
     </div>`;
   } else if (ph.kind === "intro") {
     body = `<div class="panel intro">
-      <h2>開幕: 遊び方</h2>
-      <ol class="steps">
-        <li><img src="/art/step-orders.jpg" alt=""><div><b>① 注文書の品を集める</b><span>注文書に書かれた品をそろえると高い点になります。注文書は自分にしか見えません。</span></div></li>
-        <li><img src="/art/step-bid.jpg" alt=""><div><b>② 伏せて入札</b><span>毎ラウンド3品。金貨を割り振って「封をする」。</span></div></li>
-        <li><img src="/art/step-reveal.jpg" alt=""><div><b>③ 一斉に公開</b><span>いちばん高い人が落札して払う。<b>同額なら流れて誰も払わない。</b></span></div></li>
-      </ol>
-      <p class="intro-more">全8ラウンド、毎ラウンド金貨+2枚。贋作・鑑定・今夜の趣向は、出てきたときに画面で説明します。右上の「遊び方」でいつでも見直せます。</p>
-      <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>わかった、始めよう</button>
-      <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
+      <div class="phase-head"><h2>開幕</h2><span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
+      ${pager("intro", rulePages())}
+      <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>準備OK</button><span class="hint">右上の「遊び方」でいつでも見直せます</span></div>
     </div>`;
   } else if (ph.kind === "bidding") {
     const sealed = room.sealedIds.includes(state.playerId ?? "");
@@ -379,6 +405,7 @@ function renderRoom() {
     body = `<div class="panel bidding">
       <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド 入札</h2><span class="timer big" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
       ${twistBanner(ph.twist)}
+      ${firstHowTo([ph.twist === "quiet" ? null : ph.twist, "appraise"])}
       <div class="lots">${ph.lots
         .map(
           (k, i) => `<div class="lot${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}">
@@ -390,7 +417,7 @@ function renderRoom() {
         )
         .join("")}</div>
       <div class="bid-foot">
-        <span class="appraisals-left" title="品を選んで鑑定すると、真作か贋作かが自分にだけわかります">${uiIcon("loupe")}鑑定 残り${state.secret?.appraisalsLeft ?? 0}回 <small>(山には贋作が混ざっていて、贋作は点になりません)</small></span>
+        <span class="appraisals-left" title="品を選んで鑑定すると、真作か贋作かが自分にだけわかります">${uiIcon("loupe")}鑑定 あと${state.secret?.appraisalsLeft ?? 0}回</span>
         ${sealed ? `<p class="sealed">${uiIcon("seal")}封をしました。あと${waiting}人を待っています。</p>` : `<span class="sum"></span><button class="seal primary">封をする</button>`}
       </div>
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
@@ -399,35 +426,31 @@ function renderRoom() {
     const r = ph.result;
     const bidders = Object.keys(r.bids);
     const mine = state.playerId ?? "";
-    const myParts: string[] = [];
-    if (r.gained[mine]?.length) myParts.push(`${r.gained[mine].map((k) => ITEM_LABEL[k]).join("・")}を手に入れた`);
-    if (r.paid[mine]) myParts.push(`金貨${r.paid[mine]}枚を払った`);
-    if (r.bonus[mine]) myParts.push(`祝儀で金貨+${r.bonus[mine]}枚`);
-    const notes = room.players
-      .filter((p) => p.id !== mine && ((r.paid[p.id] ?? 0) > 0 || (r.gained[p.id]?.length ?? 0) > 0 || (r.bonus[p.id] ?? 0) > 0))
-      .map((p) => {
-        const parts = [];
-        if (r.gained[p.id]?.length) parts.push(`${r.gained[p.id].map((k) => ITEM_LABEL[k]).join("・")}を手に入れた`);
-        if (r.paid[p.id]) parts.push(`金貨${r.paid[p.id]}枚を払った`);
-        if (r.bonus[p.id]) parts.push(`祝儀で金貨+${r.bonus[p.id]}枚`);
-        return `<li class="settle-note">${esc(p.name)}: ${parts.join("、")}</li>`;
-      })
-      .join("");
+    const gained = r.gained[mine] ?? [];
+    // 自分の落札品は持ち物の末尾に足されている。真贋は本人にだけ届く
+    const myItems = me?.items ?? [];
+    const gotFake = gained.length > 0 && myItems.slice(myItems.length - gained.length).some((_, j) => state.secret?.fakeItems[myItems.length - gained.length + j]);
+    const mySummary = [
+      gained.length ? `<span class="gain">${gained.map((k) => icon(k)).join("")}を手に入れた</span>` : "",
+      r.paid[mine] ? `<span class="pay">${uiIcon("coin")}−${r.paid[mine]}</span>` : "",
+      r.bonus[mine] ? `<span class="bonus">祝儀 ${uiIcon("coin")}+${r.bonus[mine]}</span>` : "",
+      gotFake ? `<span class="fake-note">…でも贋作だった</span>` : "",
+    ].join("");
     body = `<div class="panel reveal">
-      <div class="phase-head"><h2>第${ph.round}ラウンド 公開</h2></div>
+      <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド 公開</h2><span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
       ${twistBanner(ph.twist)}
+      ${firstHowTo([gotFake ? "fake" : null, r.tied.some(Boolean) ? "tie" : null])}
       <div class="lot-results">${ph.lots
         .map((k, i) => {
           const w = r.winners[i];
           const cls = w === mine ? "mine" : w ? "sold" : "passed";
-          return `<div class="lot-result ${cls}">${icon(k, "lot-icon")}<div><b>${ITEM_LABEL[k]}</b>${lotNote(ph.twist, i)}<span>${
-            w ? `${w === mine ? "あなた" : esc(nameOf(w))}が${r.bids[w][i]}枚で落札` : r.tied[i] ? "同額で流れた(誰も払わない)" : "入札なしで流れた"
-          }</span></div></div>`;
+          return `<div class="lot-result ${cls}">${icon(k, "lot-icon")}<img class="stamp" src="/art/${w ? "sold" : "passed"}.png" alt="">
+            <div><b>${ITEM_LABEL[k]}</b>${lotNote(ph.twist, i)}<span>${w ? `${w === mine ? "あなた" : esc(nameOf(w))} ${uiIcon("coin")}${r.bids[w][i]}` : r.tied[i] ? "同額で流れた" : "入札なし"}</span></div></div>`;
         })
         .join("")}</div>
-      <p class="my-result">${myParts.length ? `あなた: ${myParts.join("、")}` : "あなたはこのラウンド何も落札しませんでした。"}</p>
-      <details class="bid-table"><summary>全員の入札額</summary>
-      <table><tr><th></th>${ph.lots.map((k) => `<th>${ITEM_LABEL[k]}</th>`).join("")}</tr>
+      <p class="my-result">${mySummary || "今回は何も落札しませんでした"}</p>
+      <details class="bid-table"><summary>全員の入札額を見る</summary>
+      <table><tr><th></th>${ph.lots.map((k) => `<th>${icon(k)}</th>`).join("")}</tr>
       ${bidders
         .map(
           (id) =>
@@ -438,37 +461,55 @@ function renderRoom() {
               )
               .join("")}</tr>`,
         )
-        .join("")}
-      <tr class="result"><td>結果</td>${r.winners
-        .map((w, i) => `<td>${w ? `${esc(nameOf(w))}が落札` : r.tied[i] ? "同額で流れた" : "流れた"}</td>`)
-        .join("")}</tr></table></details>
-      ${notes ? `<ul class="settle">${notes}</ul>` : ""}
-      <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button>
-      <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
+        .join("")}</table></details>
+      <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button></div>
     </div>`;
   } else if (ph.kind === "finale" && state.finale) {
-    const top = Math.max(1, ...state.finale.scores.map((s) => s.score));
-    body = `<div class="panel finale"><h2>結末</h2>${state.finale.scores
+    const scores = state.finale.scores;
+    const top = Math.max(1, ...scores.map((s) => s.score));
+    const rank = scores
       .map((s, i) => {
         const coinPts = Math.floor(s.coins / 3);
         const seg = (n: number, cls: string) => (n > 0 ? `<span class="seg ${cls}" style="width:${(n / top) * 100}%"></span>` : "");
-        return `<div class="score-row${s.playerId === state.playerId ? " me" : ""}">
-          <div class="score-head"><b>${i === 0 ? "🏆 " : ""}${i + 1}位 ${esc(s.name)}</b><b class="score">${s.score}点</b></div>
-          <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
-          <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints}点 <i class="dot items"></i>余った品 ${s.leftoverItems}点 <i class="dot coins"></i>金貨 ${s.coins}枚 → ${coinPts}点</small>
-          <div class="final-orders">${s.orders.map((o) => `<span class="${s.completed.includes(o.id) ? "ok" : "ng"}">${s.completed.includes(o.id) ? "✔" : "✘"} ${esc(o.name)}(${needsText(o)}) ${o.points}点</span>`).join("")}</div>
-          <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => ITEM_LABEL[k]).join("・") : "なし"}</div>
+        return `<div class="score-row${s.playerId === state.playerId ? " me" : ""}${i === 0 ? " first" : ""}">
+          ${i === 0 ? `<span class="trophy">🏆</span>` : `<span class="rank-no">${i + 1}</span>`}
+          <div class="score-main">
+            <div class="score-head"><b>${esc(s.name)}${s.playerId === state.playerId ? "(あなた)" : ""}</b><b class="score">${s.score}点</b></div>
+            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
+            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
+            <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => icon(k)).join("") : "なし"}</div>
+          </div>
         </div>`;
       })
-      .join("")}
-      ${me?.isHost ? `<button class="rematch primary">もう一度(待合室へ)</button>` : ""}
+      .join("");
+    const answers = scores
+      .map(
+        (s) => `<div class="answer"><b>${esc(s.name)}</b>${s.orders
+          .map(
+            (o) =>
+              `<div class="${s.completed.includes(o.id) ? "ok" : "ng"}">${s.completed.includes(o.id) ? "✔" : "✘"} ${esc(o.name)} <span class="needs">${(Object.entries(o.needs) as [ItemKind, number][])
+                .map(([k, n]) => icon(k).repeat(n))
+                .join("")}</span> ${o.points}点</div>`,
+          )
+          .join("")}</div>`,
+      )
+      .join("");
+    body = `<div class="panel finale"><h2>結末</h2>
+      ${pager("finale", [
+        { label: "順位", body: rank },
+        { label: "注文書の答え合わせ", body: `<div class="answers">${answers}</div>` },
+      ])}
+      ${me?.isHost ? `<div class="actions"><button class="rematch primary">もう一度(待合室へ)</button></div>` : ""}
     </div>`;
   }
   const side = ph.kind !== "lobby" && ph.kind !== "finale" ? ordersPanel() : "";
+  const fresh = Date.now() - state.phaseShownAt < 300;
+  ui.classList.toggle("fresh", fresh);
   ui.innerHTML = `<div class="top"><span class="room-name">${state.code === "1人" ? "1人モード" : `部屋 ${esc(state.code)}`}</span><span class="top-btns"><button class="help-btn">遊び方</button><button class="leave">退出</button></span></div>${playersBar(room)}<div class="main-area">${body}${side}</div>${state.showHelp ? helpOverlay() : ""}`;
 
   ui.querySelector(".leave")?.addEventListener("click", leaveRoom);
   bindHelp();
+  bindPagers();
   ui.querySelector(".start")?.addEventListener("click", () => state.conn?.send({ t: "start" }));
   ui.querySelector(".ready-btn")?.addEventListener("click", () => state.conn?.send({ t: "ready" }));
   ui.querySelector(".rematch")?.addEventListener("click", () => state.conn?.send({ t: "rematch" }));
@@ -512,6 +553,24 @@ function renderRoom() {
   });
 }
 
+/** ページ送りの札・戻る/次へと、遊び方の札の「わかった」 */
+function bindPagers() {
+  ui.querySelectorAll<HTMLElement>(".pager").forEach((pg) =>
+    pg.querySelectorAll<HTMLButtonElement>("[data-page]").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.pages[pg.dataset.pager!] = Number(b.dataset.page);
+        render();
+      }),
+    ),
+  );
+  ui.querySelectorAll<HTMLButtonElement>(".howto-ok").forEach((b) =>
+    b.addEventListener("click", () => {
+      markHowToSeen(b.dataset.howto as HowToKind);
+      render();
+    }),
+  );
+}
+
 function bindHelp() {
   ui.querySelector(".help-btn")?.addEventListener("click", () => {
     state.showHelp = true;
@@ -544,6 +603,7 @@ function syncStage(room: Room) {
   const key = `${ph.kind}:${"round" in ph ? ph.round : ""}`;
   if (key === state.lastStageKey) return;
   state.lastStageKey = key;
+  state.phaseShownAt = Date.now();
   if (ph.kind === "bidding") {
     state.draft = ph.lots.map(() => 0);
     stage?.showLots(ph.lots);

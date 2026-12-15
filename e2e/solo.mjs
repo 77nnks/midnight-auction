@@ -29,6 +29,10 @@ export async function run() {
       if (r === 1) {
         // ＋ボタンで入札額を上げると、残りの金貨が減って見える
         await p.waitForSelector(".bidding .seal");
+        // 初めての入札では「贋作と鑑定」の札が出て、「わかった」で閉じる
+        check((await p.$(".howto[data-howto=appraise]")) !== null, "初めての入札で鑑定の札が出る");
+        await p.click(".howto-ok");
+        check((await p.$(".howto[data-howto=appraise]")) === null, "「わかった」で札が閉じる");
         await p.click(".step.plus >> nth=2");
         check((await p.inputValue(".bid-input >> nth=2")) === "1", "＋ボタンで入札額が1枚上がる");
         check((await p.textContent(".sum")).includes("残り 14枚"), "残りの金貨が出る");
