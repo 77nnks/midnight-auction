@@ -3,7 +3,7 @@ import "./style.css";
 import { BANTO_ID, ITEM_LABEL, RESERVE_MIN, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
-import { createStage } from "./stage";
+import { createStage, type Mood, type Person } from "./stage";
 import { startSolo } from "../../server/src/game/solo";
 import { CPU_LEVEL_LABEL, type CpuLevel } from "../../server/src/game/cpu";
 
@@ -167,6 +167,7 @@ function leaveRoom() {
   state.screen = "title";
   forgetLastRoom();
   stage?.clear();
+  stage?.setPeople([]);
   render();
 }
 
@@ -237,6 +238,7 @@ function renderRoom() {
   const me = room.players.find((p) => p.id === state.playerId);
   const ph = room.phase;
   syncStage(room);
+  syncAvatars(room);
   let body = "";
   if (ph.kind === "lobby") {
     const canStart = me?.isHost && room.players.length >= 2;
@@ -377,6 +379,21 @@ function syncStage(room: Room) {
   }
   else if (ph.kind === "reveal") stage?.showReveal(ph.lots, ph.result.winners.map((w) => w !== null && w !== BANTO_ID));
   else stage?.clear();
+}
+
+/** 奥のひな壇の人と身ぶり。位置は動かさず、公開されている状態だけを見せる(入札額などの秘密は使わない) */
+function syncAvatars(room: Room) {
+  if (!stage) return;
+  const ph = room.phase;
+  const people: Person[] = room.players.map((p, i) => ({ id: p.id, name: p.name, seat: i, connected: p.connected, isMe: p.id === state.playerId }));
+  if (room.players.length === 2 && ph.kind !== "lobby") people.push({ id: BANTO_ID, name: "番頭", seat: -1, connected: true, isMe: false });
+  stage.setPeople(people);
+  const moods: Record<string, Mood> = {};
+  if (ph.kind === "bidding") for (const id of room.sealedIds) moods[id] = "sealed";
+  else if (ph.kind === "reveal") {
+    for (const p of people) moods[p.id] = ph.result.winners.includes(p.id) ? "won" : "lost";
+  } else if (ph.kind === "finale" && state.finale?.scores[0]) moods[state.finale.scores[0].playerId] = "champion";
+  stage.setMoods(moods);
 }
 
 function render() {

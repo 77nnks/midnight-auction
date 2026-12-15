@@ -26,7 +26,10 @@ server/                  Cloudflare Worker と Durable Object
   scripts/check-worker.mjs  公開先の /health と Wrangler のデプロイ結果を照合
 client/                  Tauri アプリ
   src/main.ts            画面の切り替えと各画面(DOM)
-  src/stage.ts           3Dの舞台(台座と出品物。今はローポリの仮モデル)
+  src/stage.ts           3Dの舞台(競り場・台座・照明。画質「低」で影・透過・塵を切る)
+  src/stage-items.ts     出品物の3Dモデル(素材ファイルなし、コードで組み立てる)
+  src/stage-avatars.ts   プレイヤーと番頭のアバター(奥のひな壇に固定。封・落札・優勝を身ぶりと頭上の印で見せる)
+  public/models/         glTF 素材(出典とライセンスは docs/CREDITS.md)
   src/prefs.ts           設定(画質)。localStorage の ma.settings
   src/net.ts             中継サーバーとの通信と再接続
   src-tauri/             Rust 側(ウィンドウを開くだけ)
@@ -75,4 +78,4 @@ node e2e/run.mjs                                  # ブラウザ自動プレイ(
 
 ## 次にやること
 
-- 3Dの素材(ローポリの品・古物商・競り場)と公開の演出(札がめくれる、槌、金貨)
+- 公開の演出(札がめくれる、槌、金貨)
