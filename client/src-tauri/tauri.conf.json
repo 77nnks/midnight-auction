@@ -49,7 +49,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_NEW_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUwN0UxQUUyRUY4MDQ1N0MKUldSOFJZRHY0aHArNExYTDlQSXNHczQ5QkZHTUNqQUM2c3dQdlJzcWF5dVpZRjhNeiszdzhFckcK",
       "endpoints": [
         "https://github.com/77nnks/midnight-auction/releases/latest/download/latest.json"
       ],
