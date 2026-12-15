@@ -62,11 +62,26 @@ function myRealCounts(): Record<ItemKind, number> {
   return c;
 }
 
+/**
+ * 注文書ごとのそろい具合。重なる品は先の注文書から順に割り当てる(手持ちを注文書ごとに使い回さない)。
+ * 得点の計算は結末でいちばん得な組み合わせを選ぶので、ここは目安の見せ方。
+ */
+function orderProgress(): { order: Order; parts: { k: ItemKind; n: number; got: number }[] }[] {
+  const left = myRealCounts();
+  return state.orders.map((order) => ({
+    order,
+    parts: (Object.entries(order.needs) as [ItemKind, number][]).map(([k, n]) => {
+      const got = Math.min(n, left[k]);
+      left[k] -= got;
+      return { k, n, got };
+    }),
+  }));
+}
+
 /** 注文書を仕上げるのにまだ足りない種類(入札中の品に「注文書に必要」と出すため) */
 function stillNeeded(): Set<ItemKind> {
-  const have = myRealCounts();
   const out = new Set<ItemKind>();
-  for (const o of state.orders) for (const [k, n] of Object.entries(o.needs) as [ItemKind, number][]) if (have[k] < n) out.add(k);
+  for (const { parts } of orderProgress()) for (const x of parts) if (x.got < x.n) out.add(x.k);
   return out;
 }
 
@@ -281,13 +296,7 @@ function playersBar(room: Room): string {
 /** 自分の注文書と、そろい具合。重なる品は先の注文書から順に割り当てて見せる(得点の計算は結末でいちばん得な組み合わせを選ぶ) */
 function ordersPanel(): string {
   if (!state.orders.length) return "";
-  const left = myRealCounts();
-  const rows = state.orders.map((o) => {
-    const parts = (Object.entries(o.needs) as [ItemKind, number][]).map(([k, n]) => {
-      const got = Math.min(n, left[k]);
-      left[k] -= got;
-      return { k, n, got };
-    });
+  const rows = orderProgress().map(({ order: o, parts }) => {
     const done = parts.every((x) => x.got >= x.n);
     const missing = parts.reduce((s, x) => s + (x.n - x.got), 0);
     return `<div class="order${done ? " complete" : ""}">
