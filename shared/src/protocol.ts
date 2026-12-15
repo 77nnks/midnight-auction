@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -37,20 +37,15 @@ export interface Order {
  * 毎ラウンドの「趣向」(その夜だけの特別なきまり)。入札の前に全員に公開される。
  * 第1ラウンドは必ず quiet、第2ラウンド以降は山から1枚ずつめくる。
  */
-export type TwistKind = "quiet" | "centerpiece" | "secondPrice" | "allPay" | "reserve" | "veiled" | "patron";
-export const TWIST_KINDS: readonly TwistKind[] = ["quiet", "centerpiece", "secondPrice", "allPay", "reserve", "veiled", "patron"];
+export type TwistKind = "quiet" | "centerpiece" | "veiled" | "patron";
+export const TWIST_KINDS: readonly TwistKind[] = ["quiet", "centerpiece", "veiled", "patron"];
 
-/** 最低値の札の夜に、数える入札の最低額 */
-export const RESERVE_MIN = 3;
 /** 後援者の祝儀の夜に、何も落札しなかった人がもらう金貨 */
 export const PATRON_GIFT = 3;
 
 export const TWIST_INFO: Record<TwistKind, { name: string; text: string }> = {
   quiet: { name: "静かな夜", text: "特別なきまりはありません。" },
   centerpiece: { name: "目玉の一品", text: "1品目を落札した人は、同じ品をもう1点もらえます(山に残っていれば)。" },
-  secondPrice: { name: "次点払い", text: "落札した人は、自分の額ではなく2番目に高い入札額を払います(最低1枚)。" },
-  allPay: { name: "全員払い", text: "3品目は、落札できなかった人も入札した額を払います(同額で流れても払います)。" },
-  reserve: { name: "最低値の札", text: `${RESERVE_MIN}枚未満の入札は数えません(払いもしません)。` },
   veiled: { name: "覆いの品", text: "3品目は覆いがかかっていて、公開まで何の品かわかりません。" },
   patron: { name: "後援者の祝儀", text: `このラウンドで何も落札しなかった人は、金貨+${PATRON_GIFT}枚。` },
 };

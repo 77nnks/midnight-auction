@@ -25,3 +25,14 @@
 
 - 懐中時計・孔雀の仮面・銀の燭台・宝石箱・肖像画・香水瓶・覆いの品、台座・幕・床は、外部素材を使わず
   `client/src/stage-items.ts` と `client/src/stage.ts` のコードで作っている(文字盤・肖像・羽の模様も canvas に描いている)。
+
+## 画面のアイコンと遊び方の絵
+
+| ファイル | 使いどころ |
+|---|---|
+| `client/public/icons/{watch,mask,candle,jewelbox,portrait,perfume}.png` | 品物のアイコン(入札・公開・持ち物・注文書) |
+| `client/public/icons/ui-{coin,seal,loupe,scroll}.png` | 金貨・封・鑑定・注文書の記号 |
+| `client/public/art/step-{orders,bid,reveal}.jpg` | 開幕と「遊び方」の3コマ |
+
+- のんさんの依頼で、ChatGPT(OpenAI)の画像生成で作った絵(2026-12-15)。生成した画像はスプライトシートで受け取り、切り分けて縮小した。
+- 作り直すときは、同じ並び(3列×2行・背景透明 など)で生成し、同じファイル名で置き換える。

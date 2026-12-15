@@ -135,32 +135,6 @@ describe("CPU と趣向", () => {
     expect(veiled).toBeGreaterThan(1);
     expect(richer).toBeGreaterThan(veiled);
   });
-  it("最低値の札の夜は、数えられない額(1〜2枚)を出さない", () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      for (const level of ["novice", "dealer", "expert"] as CpuLevel[]) {
-        const bids = decideBid(view({ twist: "reserve", me: player("me", 40) }), level, seededRng(seed));
-        expect(bids.every((b) => b === 0 || b >= 3)).toBe(true);
-      }
-    }
-  });
-  it("最低値の札の夜は、予算で縮めたあとも1〜2枚の入札を残さず、予算も超えない", () => {
-    // 金貨15枚・第2ラウンドで、要る品が3つ並ぶと予算で縮んで最低額を割りやすい
-    const v = view({ twist: "reserve", lots: ["watch", "watch", "portrait"], round: 2 });
-    for (let seed = 1; seed <= 50; seed++) {
-      for (const level of ["dealer", "expert"] as CpuLevel[]) {
-        const bids = decideBid(v, level, seededRng(seed));
-        expect(bids.every((b) => b === 0 || b >= 3)).toBe(true);
-        expect(bids.some((b) => b >= 3)).toBe(true);
-        expect(bids.reduce((s, b) => s + b, 0)).toBeLessThanOrEqual(15);
-      }
-    }
-  });
-  it("全員払いの3品目には、要らない品なら入札しない", () => {
-    for (let seed = 1; seed <= 30; seed++) {
-      const bids = decideBid(view({ twist: "allPay", lots: ["watch", "portrait", "mask"] }), "dealer", seededRng(seed));
-      expect(bids[2]).toBe(0);
-    }
-  });
 });
 
 describe("CPU と鑑定", () => {
