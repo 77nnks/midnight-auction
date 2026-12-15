@@ -1,15 +1,23 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
-import { BANTO_ID, ITEM_LABEL, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, ITEM_LABEL, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage } from "./stage";
+import { startSolo } from "../../server/src/game/solo";
+import { CPU_LEVEL_LABEL, type CpuLevel } from "../../server/src/game/cpu";
+
+/** 中継サーバーへの接続と、1人モード(手元で動かす)の共通の形 */
+interface Conn {
+  send(msg: ClientMsg): void;
+  close(): void;
+}
 
 type Room = Extract<ServerMsg, { t: "room" }>;
 
 const state = {
   screen: "title" as "title" | "room",
-  conn: null as Connection | null,
+  conn: null as Conn | null,
   playerId: null as string | null,
   code: "",
   room: null as Room | null,
@@ -56,6 +64,11 @@ function renderTitle() {
       <label>名前 <input class="name" maxlength="12" value="${esc(localStorage.getItem("ma.name") ?? "")}" placeholder="古物商"></label>
       <div class="row"><button class="create">競り市を開く(部屋を作る)</button></div>
       <div class="row"><input class="code" maxlength="4" placeholder="部屋コード"><button class="join">参加する</button></div>
+      <div class="row solo-row">
+        <select class="solo-count">${[1, 2, 3].map((n) => `<option value="${n}"${soloPrefs().count === n ? " selected" : ""}>ライバル${n}人</option>`).join("")}</select>
+        <select class="solo-level">${(Object.keys(CPU_LEVEL_LABEL) as CpuLevel[]).map((l) => `<option value="${l}"${soloPrefs().level === l ? " selected" : ""}>${CPU_LEVEL_LABEL[l]}</option>`).join("")}</select>
+        <button class="solo-start">1人で遊ぶ(CPUと対戦)</button>
+      </div>
       <label>画質 <select class="quality"><option value="high"${q === "high" ? " selected" : ""}>高</option><option value="low"${q === "low" ? " selected" : ""}>低(軽い)</option></select></label>
       ${stage ? "" : `<p class="note">この環境では3D表示が使えないため、画面だけで遊びます。</p>`}
       ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
@@ -79,6 +92,12 @@ function renderTitle() {
     const code = ui.querySelector<HTMLInputElement>(".code")!.value.trim().toUpperCase();
     if (/^[A-Z]{4}$/.test(code)) enterRoom(code, name());
   });
+  ui.querySelector(".solo-start")!.addEventListener("click", () => {
+    const count = Number(ui.querySelector<HTMLSelectElement>(".solo-count")!.value);
+    const level = ui.querySelector<HTMLSelectElement>(".solo-level")!.value as CpuLevel;
+    localStorage.setItem("ma.solo", JSON.stringify({ count, level }));
+    enterSolo(name(), Array<CpuLevel>(count).fill(level));
+  });
   ui.querySelector<HTMLSelectElement>(".quality")!.addEventListener("change", (ev) => {
     const v = (ev.target as HTMLSelectElement).value as Quality;
     setQuality(v);
@@ -90,13 +109,45 @@ function enterRoom(code: string, name: string) {
   state.code = code;
   state.error = "";
   state.screen = "room";
-  state.conn = new Connection(code, name, onMessage, (s) => {
+  const conn = new Connection(code, name, onMessage, (s) => {
     if (s === "lost") {
       state.error = "接続が切れました";
       leaveRoom();
     }
   });
-  state.conn.connect();
+  state.conn = conn;
+  conn.connect();
+  render();
+}
+
+function soloPrefs(): { count: number; level: CpuLevel } {
+  try {
+    const s = JSON.parse(localStorage.getItem("ma.solo") ?? "{}");
+    return { count: [1, 2, 3].includes(s.count) ? s.count : 2, level: s.level in CPU_LEVEL_LABEL ? s.level : "dealer" };
+  } catch {
+    return { count: 2, level: "dealer" };
+  }
+}
+
+/** 1人モード: 中継サーバーを使わず、手元で Game と CPU を動かす */
+function enterSolo(name: string, cpus: CpuLevel[]) {
+  state.code = "1人";
+  state.error = "";
+  state.screen = "room";
+  let n = 0;
+  const solo = startSolo({
+    humanName: name,
+    cpus,
+    onHuman: onMessage,
+    now: () => Date.now(),
+    setTimer: (ms, fn) => {
+      const h = setTimeout(fn, ms);
+      return () => clearTimeout(h);
+    },
+    rng: Math.random,
+    newId: () => `local-${++n}`,
+  });
+  state.conn = { send: solo.send, close: solo.stop };
   render();
 }
 
@@ -176,8 +227,8 @@ function renderRoom() {
   if (ph.kind === "lobby") {
     const canStart = me?.isHost && room.players.length >= 2;
     body = `<div class="panel lobby">
-      <p>部屋コード</p><div class="big-code">${esc(state.code)}</div>
-      <p>2〜4人で遊べます。2人のときは番頭(NPC)も入札に加わります。</p>
+      ${state.code === "1人" ? `<p class="solo-lobby">1人モード: CPUの古物商と競ります。${room.players.length === 2 ? "2人なので番頭(NPC)も入札に加わります。" : ""}</p>` : `<p>部屋コード</p><div class="big-code">${esc(state.code)}</div>
+      <p>2〜4人で遊べます。2人のときは番頭(NPC)も入札に加わります。</p>`}
       ${me?.isHost ? `<button class="start"${canStart ? "" : " disabled"}>競りを始める</button>` : `<p>部屋主が始めるのを待っています</p>`}
     </div>`;
   } else if (ph.kind === "intro") {
@@ -230,7 +281,7 @@ function renderRoom() {
       ${me?.isHost ? `<button class="rematch">もう一度(待合室へ)</button>` : ""}
     </div>`;
   }
-  ui.innerHTML = `<div class="top"><span>部屋 ${esc(state.code)}</span><button class="leave">退出</button></div>${playersBar(room)}${body}${ph.kind !== "lobby" && ph.kind !== "finale" ? ordersPanel() : ""}`;
+  ui.innerHTML = `<div class="top"><span>${state.code === "1人" ? "1人モード" : `部屋 ${esc(state.code)}`}</span><button class="leave">退出</button></div>${playersBar(room)}${body}${ph.kind !== "lobby" && ph.kind !== "finale" ? ordersPanel() : ""}`;
 
   ui.querySelector(".leave")?.addEventListener("click", leaveRoom);
   ui.querySelector(".start")?.addEventListener("click", () => state.conn?.send({ t: "start" }));

@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import type { ItemKind, Order, PlayerInfo, ServerMsg } from "../../shared/src/protocol";
+import { decideBid, itemValues, type BidView, type CpuLevel } from "../src/game/cpu";
+import { DEFAULT_RULES } from "../src/game/game";
+import { ORDER_POOL } from "../src/game/orders";
+import { seededRng } from "../src/game/rng";
+import { startSolo } from "../src/game/solo";
+
+const order = (id: string) => ORDER_POOL.find((o) => o.id === id)!;
+const player = (id: string, coins: number, items: ItemKind[] = []): PlayerInfo => ({ id, name: id, connected: true, isHost: false, coins, items });
+const fullDeck = { watch: 5, mask: 5, candle: 5, jewelbox: 5, portrait: 5, perfume: 5 };
+
+function view(over: Partial<BidView> = {}): BidView {
+  return {
+    orders: [order("watchmaker"), order("collector")] as Order[], // 時計2・宝石箱1 / 肖像画3
+    me: player("me", 15),
+    others: [player("a", 15)],
+    lots: ["watch", "mask", "portrait"],
+    deckLeft: fullDeck,
+    round: 1,
+    totalRounds: 8,
+    ...over,
+  };
+}
+
+describe("CPU の品の値打ち", () => {
+  it("注文書に要る品ほど高く、要らない品は1点(余り物)", () => {
+    const [watch, mask, portrait] = itemValues(view());
+    expect(mask).toBe(1);
+    expect(watch).toBeGreaterThan(1);
+    expect(portrait).toBeGreaterThan(1);
+  });
+  it("山と出品を合わせても足りない注文書の品は値打ちに入れない", () => {
+    const [, , portrait] = itemValues(view({ deckLeft: { ...fullDeck, portrait: 0 } })); // 肖像画は出品の1点だけ → 3点は集まらない
+    expect(portrait).toBe(1);
+  });
+});
+
+describe("CPU の入札", () => {
+  const levels: CpuLevel[] = ["novice", "dealer", "expert"];
+  it("どの強さでも、合計は持っている金貨以内で、0以上の整数", () => {
+    const rng = seededRng(11);
+    for (const level of levels)
+      for (let coins = 0; coins <= 30; coins += 3)
+        for (let round = 1; round <= 8; round++) {
+          const b = decideBid(view({ me: player("me", coins), round }), level, rng);
+          expect(b).toHaveLength(3);
+          expect(b.every((x) => Number.isInteger(x) && x >= 0)).toBe(true);
+          expect(b.reduce((s, x) => s + x, 0)).toBeLessThanOrEqual(coins);
+        }
+  });
+  it("見習いは注文書に要らない品には入札しない", () => {
+    const rng = seededRng(2);
+    for (let i = 0; i < 20; i++) expect(decideBid(view(), "novice", rng)[1]).toBe(0);
+  });
+  it("目利きは、相手が集めている品に古物商より高く入札しやすい", () => {
+    const v = view({ others: [player("a", 15, ["portrait", "portrait"])] });
+    let expert = 0;
+    let dealer = 0;
+    for (let s = 0; s < 50; s++) {
+      expert += decideBid(v, "expert", seededRng(s))[2];
+      dealer += decideBid(v, "dealer", seededRng(s))[2];
+    }
+    expect(expert).toBeGreaterThan(dealer);
+  });
+});
+
+describe("1人モードの通し", () => {
+  function runSolo(cpus: CpuLevel[], seed: number) {
+    let now = 0;
+    let id = 0;
+    const timers: { at: number; fn: () => void; alive: boolean }[] = [];
+    const human: ServerMsg[] = [];
+    const solo = startSolo({
+      humanName: "わたし",
+      cpus,
+      onHuman: (m) => human.push(m),
+      now: () => now,
+      setTimer: (ms, fn) => {
+        const t = { at: now + ms, fn, alive: true };
+        timers.push(t);
+        return () => (t.alive = false);
+      },
+      rng: seededRng(seed),
+      newId: () => `p${++id}`,
+    });
+    const step = (limit: number) => {
+      for (let i = 0; i < 100_000; i++) {
+        const next = timers.filter((t) => t.alive && t.at <= limit).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        next.alive = false;
+        now = next.at;
+        next.fn();
+      }
+      now = Math.max(now, limit);
+    };
+    const lastRoom = () => [...human].reverse().find((m) => m.t === "room") as Extract<ServerMsg, { t: "room" }>;
+    step(now);
+    solo.send({ t: "start" });
+    // 人間は毎ラウンド何も入札せず、すぐ「次へ」を押す。CPU だけで競りが進むことを確かめる
+    for (let guard = 0; guard < 200; guard++) {
+      step(now + 1000);
+      const ph = lastRoom()?.phase;
+      if (!ph || ph.kind === "finale") break;
+      if (ph.kind === "intro" || ph.kind === "reveal") solo.send({ t: "ready" });
+      if (ph.kind === "bidding" && !lastRoom().sealedIds.includes(solo.humanId)) solo.send({ t: "bid", round: ph.round, amounts: [0, 0, 0] });
+    }
+    solo.stop();
+    return human;
+  }
+
+  it.each([
+    [["novice"] as CpuLevel[], 1],
+    [["dealer", "expert"] as CpuLevel[], 2],
+    [["expert", "expert", "dealer"] as CpuLevel[], 3],
+  ])("CPU %j でも結末まで進み、CPU が品を落札する", (cpus, seed) => {
+    const human = runSolo(cpus, seed);
+    const finale = human.find((m) => m.t === "finale");
+    expect(finale).toBeTruthy();
+    if (finale?.t !== "finale") return;
+    expect(finale.result.scores).toHaveLength(cpus.length + 1);
+    const reveals = human.filter((m) => m.t === "room" && m.phase.kind === "reveal");
+    const rounds = new Set(reveals.map((m) => (m.t === "room" && m.phase.kind === "reveal" ? m.phase.round : 0)));
+    expect(rounds.size).toBe(DEFAULT_RULES.rounds);
+    // CPU が何かしら落札している(全員0枚のまま終わっていない)
+    expect(finale.result.scores.some((s) => s.name !== "わたし" && s.orderPoints + s.leftoverItems > 0)).toBe(true);
+  });
+});

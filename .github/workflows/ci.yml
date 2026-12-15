@@ -63,7 +63,7 @@ jobs:
         run: |
           node server/scripts/smoke.mjs http://localhost:8787 2
           node server/scripts/smoke.mjs http://localhost:8787 4
-      - name: ブラウザで遊ぶ確認(タイトル・2人で8ラウンド)
+      - name: ブラウザで遊ぶ確認(タイトル・1人モード・2人で8ラウンド)
         env:
           SHOTDIR: e2e/out
         run: node e2e/run.mjs
