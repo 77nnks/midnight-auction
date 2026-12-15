@@ -43,11 +43,11 @@ export async function run() {
         check(true, "金貨を超える入札は断られる");
         // 品名をクリックしても鑑定は使われない(入札欄に移るだけ)
         await B.click(".lot >> nth=2", { position: { x: 4, y: 4 } });
-        check((await B.textContent(".appraisals-left")).includes("残り3回"), "品名のクリックでは鑑定が減らない");
+        check((await B.textContent(".appraisals-left")).includes("あと3回"), "品名のクリックでは鑑定が減らない");
         // 1品目を鑑定すると、結果が自分にだけ出て回数が減る
         await A.click(".appraise >> nth=0");
         await A.waitForSelector(".appraisal-result");
-        check((await A.textContent(".appraisals-left")).includes("残り2回"), "鑑定すると残りが2回になる");
+        check((await A.textContent(".appraisals-left")).includes("あと2回"), "鑑定すると残りが2回になる");
         check((await B.$(".appraisal-result")) === null, "鑑定の結果はほかの人には出ない");
       }
       await bidAndSeal(A, [1, 0, 0]);
