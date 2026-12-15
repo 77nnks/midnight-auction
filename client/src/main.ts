@@ -1,7 +1,7 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
 import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
-import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
+import { APP_BUILD, Connection, createRoom, forgetLastRoom, getServerUrl, lastRoom, prepareRejoin, setServerUrl } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage, type Mood, type Person } from "./stage";
 import { HOWTO, TWIST_SHORT, howToCard, markHowToSeen, needsHowTo, pagerHtml, type HowToKind } from "./howto";
@@ -30,6 +30,7 @@ const state = {
   bidError: "",
   lastStageKey: "",
   showHelp: false,
+  titleView: "menu" as "menu" | "online" | "solo" | "guide", // タイトルの中のどの画面か
   phaseShownAt: 0, // 段階が変わった時刻(登場の動きは変わった直後の描画だけで出す)
   pages: {} as Record<string, number>, // ページ送りの画面ごとの今のページ
   // 入札の入力中の値(ほかの人が封をして画面が描き直されても消えないように)。pick は選んだ品の位置
@@ -105,40 +106,109 @@ function nameOf(id: string): string {
 
 // --- タイトル ---
 
+/** 名前のサイコロ用の古物商らしい名前 */
+const RANDOM_NAMES = ["月影屋", "黒猫堂", "銀の鍵", "夜鳴き屋", "古時計", "灯り屋", "紅玉堂", "霧の番頭", "金の秤", "宵宮屋", "鴉の目", "古地図屋"];
+
+const LEVEL_NOTE: Record<CpuLevel, string> = { novice: "のんびり競る", dealer: "注文書をねらう", expert: "読み合い上手" };
+
+function titleSide(): string {
+  const v = state.titleView;
+  const lr = lastRoom();
+  if (v === "online") {
+    return `<div class="title-menu">
+      <p class="lead">友達と同じ部屋に入って競ります。通話しながらがおすすめ。</p>
+      <img class="menu-art" src="/art/online.png" alt="" onerror="this.remove()">
+      <button class="create primary big">部屋を作る<small>コードを友達に送る</small></button>
+      <div class="join-row"><input class="code" maxlength="4" placeholder="コード4文字"><button class="join">参加する</button></div>
+      <details class="server-box"><summary>サーバー設定</summary><div class="row"><input class="server-url" value="${esc(getServerUrl())}"><button class="server-save">保存</button></div></details>
+      <button class="to-menu back">← もどる</button>
+    </div>`;
+  }
+  if (v === "solo") {
+    const p = soloPrefs();
+    return `<div class="title-menu">
+      <p class="lead">CPUのライバルと競ります。まずはここで練習を。</p>
+      <h3>ライバルの強さ</h3>
+      <div class="level-picks">${(Object.keys(CPU_LEVEL_LABEL) as CpuLevel[])
+        .map((l) => `<button class="level-pick${p.level === l ? " on" : ""}" data-level="${l}"><img src="/art/cpu-${l}.png" alt="" onerror="this.remove()"><b>${CPU_LEVEL_LABEL[l]}</b><small>${LEVEL_NOTE[l]}</small></button>`)
+        .join("")}</div>
+      <h3>ライバルの人数</h3>
+      <div class="count-picks">${[1, 2, 3].map((n) => `<button class="count-pick${p.count === n ? " on" : ""}" data-count="${n}">${n}人</button>`).join("")}</div>
+      <button class="solo-start primary big">競りをはじめる</button>
+      <button class="to-menu back">← もどる</button>
+    </div>`;
+  }
+  return `<div class="title-menu">
+    ${lr ? `<button class="resume primary big">続きに戻る<small>部屋 ${esc(lr.code)}</small></button>` : ""}
+    <button class="to-guide big">はじめての方へ<small>1分でわかる遊び方</small></button>
+    <button class="to-online${lr ? "" : " primary"} big">みんなで遊ぶ<small>オンライン ・ 2〜4人</small></button>
+    <button class="to-solo big">1人で遊ぶ<small>CPUと対戦 ・ 練習に</small></button>
+    <div class="title-items"><span>今夜の品</span>${ITEM_KINDS.map((k) => icon(k)).join("")}</div>
+  </div>`;
+}
+
+const GUIDE: { img: string; title: string; text: string }[] = [
+  { img: "/art/step-orders.jpg", title: "注文書の品を集める", text: "自分だけの注文書が2枚。書かれた品をそろえると大きな点になる。" },
+  { img: "/art/step-bid.jpg", title: "1品選んで金貨を伏せる", text: "毎回3品が出る。ほしい1品を選び、金貨を伏せて封をする。" },
+  { img: "/art/step-reveal.jpg", title: "一斉に公開", text: "選んだ人が1人なら言い値で買える。かぶったら高いほうが落札。負けたら払わない。" },
+  { img: "/art/fake.png", title: "贋作に気をつける", text: "各種類に1点ずつ贋作がまじる。鑑定(1試合3回)で自分だけ真贋がわかる。" },
+  { img: "/icons/ui-scroll.png", title: "8回で決着", text: "そろった注文書・余った品・残った金貨の合計で、いちばん点の高い人の勝ち。" },
+];
+
+function renderGuide() {
+  ui.innerHTML = `
+    <div class="panel title guide">
+      <div class="phase-head"><h2>はじめての方へ</h2><button class="to-menu back">← もどる</button></div>
+      <ol class="guide-cards">${GUIDE.map((g, i) => `<li><span class="guide-no">${i + 1}</span><img src="${g.img}" alt=""><b>${g.title}</b><p>${g.text}</p></li>`).join("")}</ol>
+      <div class="guide-foot"><button class="guide-solo primary big">1人で練習してみる</button><button class="guide-online">みんなで遊ぶへ</button></div>
+    </div>`;
+}
+
 function renderTitle() {
+  if (state.titleView === "guide") {
+    renderGuide();
+    bindTitleNav();
+    return;
+  }
   const q = getQuality();
   ui.innerHTML = `
     <div class="panel title">
-      <div class="title-art"><img src="/art/title.jpg" alt=""><h1>闇の競り市</h1></div>
-      <div class="title-head"><p class="sub">伏せて競る、読み合いの競り市 ・ 2〜4人 ・ 約10分</p><button class="help-btn">遊び方</button></div>
-      <label class="name-row">あなたの名前 <input class="name" maxlength="12" value="${esc(localStorage.getItem("ma.name") ?? "")}" placeholder="古物商"></label>
-      <div class="modes">
-        <section class="mode">
-          <h3>みんなで遊ぶ</h3>
-          <button class="create primary">部屋を作る</button>
-          <div class="row"><input class="code" maxlength="4" placeholder="部屋コード(4文字)"><button class="join">参加する</button></div>
-        </section>
-        <section class="mode">
-          <h3>1人で遊ぶ</h3>
-          <div class="row solo-row">
-            <select class="solo-count">${[1, 2, 3].map((n) => `<option value="${n}"${soloPrefs().count === n ? " selected" : ""}>ライバル${n}人</option>`).join("")}</select>
-            <select class="solo-level">${(Object.keys(CPU_LEVEL_LABEL) as CpuLevel[]).map((l) => `<option value="${l}"${soloPrefs().level === l ? " selected" : ""}>${CPU_LEVEL_LABEL[l]}</option>`).join("")}</select>
-          </div>
-          <button class="solo-start primary">CPUと対戦する</button>
-        </section>
+      <div class="title-hero">
+        <img class="title-bg" src="/art/title.jpg" alt="">
+        <div class="title-words">
+          <p class="title-en">MIDNIGHT AUCTION</p>
+          <h1>闇の競り市</h1>
+          <p class="sub">伏せて競る、読み合いの競り市</p>
+          <p class="title-tags"><span>2〜4人</span><span>約10分</span><span>1人でも</span></p>
+        </div>
       </div>
-      <div class="title-foot"><label>画質 <select class="quality"><option value="high"${q === "high" ? " selected" : ""}>高</option><option value="low"${q === "low" ? " selected" : ""}>低(軽い)</option></select></label><span class="build">版 ${esc(APP_BUILD)}</span></div>
-      ${stage ? "" : `<p class="note">この環境では3D表示が使えないため、画面だけで遊びます。</p>`}
-      ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
-    </div>${state.showHelp ? helpOverlay() : ""}`;
-  bindHelp();
-  bindPagers();
+      <div class="title-side">
+        <label class="name-row"><span>あなたの名前</span><span class="row"><input class="name" maxlength="12" value="${esc(localStorage.getItem("ma.name") ?? "")}" placeholder="古物商"><button class="dice" title="名前をおまかせ">🎲</button></span></label>
+        ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
+        ${titleSide()}
+        <div class="title-foot"><label>画質 <select class="quality"><option value="high"${q === "high" ? " selected" : ""}>高</option><option value="low"${q === "low" ? " selected" : ""}>低(軽い)</option></select></label><span class="build">版 ${esc(APP_BUILD)}</span></div>
+        ${stage ? "" : `<p class="note">この環境では3D表示が使えないため、画面だけで遊びます。</p>`}
+      </div>
+    </div>`;
+  bindTitleNav();
   const nameInput = ui.querySelector<HTMLInputElement>(".name")!;
   const name = () => {
     localStorage.setItem("ma.name", nameInput.value.trim());
     return nameInput.value.trim() || "古物商";
   };
-  ui.querySelector(".create")!.addEventListener("click", async () => {
+  nameInput.addEventListener("change", name);
+  ui.querySelector(".dice")!.addEventListener("click", () => {
+    const others = RANDOM_NAMES.filter((n) => n !== nameInput.value);
+    nameInput.value = others[Math.floor(Math.random() * others.length)];
+    name();
+  });
+  ui.querySelector(".resume")?.addEventListener("click", () => {
+    const lr = lastRoom();
+    if (!lr) return render();
+    prepareRejoin(lr.code, lr.playerId);
+    enterRoom(lr.code, name());
+  });
+  ui.querySelector(".create")?.addEventListener("click", async () => {
     try {
       const code = await createRoom();
       enterRoom(code, name());
@@ -147,14 +217,36 @@ function renderTitle() {
       render();
     }
   });
-  ui.querySelector(".join")!.addEventListener("click", () => {
+  const join = () => {
     const code = ui.querySelector<HTMLInputElement>(".code")!.value.trim().toUpperCase();
     if (/^[A-Z]{4}$/.test(code)) enterRoom(code, name());
+    else {
+      state.error = "部屋コードは英字4文字です";
+      render();
+    }
+  };
+  ui.querySelector(".join")?.addEventListener("click", join);
+  ui.querySelector(".code")?.addEventListener("keydown", (ev) => {
+    if ((ev as KeyboardEvent).key === "Enter") join();
   });
-  ui.querySelector(".solo-start")!.addEventListener("click", () => {
-    const count = Number(ui.querySelector<HTMLSelectElement>(".solo-count")!.value);
-    const level = ui.querySelector<HTMLSelectElement>(".solo-level")!.value as CpuLevel;
-    localStorage.setItem("ma.solo", JSON.stringify({ count, level }));
+  ui.querySelector(".server-save")?.addEventListener("click", () => {
+    setServerUrl(ui.querySelector<HTMLInputElement>(".server-url")!.value.trim());
+    render();
+  });
+  ui.querySelectorAll<HTMLButtonElement>(".level-pick").forEach((b) =>
+    b.addEventListener("click", () => {
+      saveSoloPrefs({ ...soloPrefs(), level: b.dataset.level as CpuLevel });
+      render();
+    }),
+  );
+  ui.querySelectorAll<HTMLButtonElement>(".count-pick").forEach((b) =>
+    b.addEventListener("click", () => {
+      saveSoloPrefs({ ...soloPrefs(), count: Number(b.dataset.count) });
+      render();
+    }),
+  );
+  ui.querySelector(".solo-start")?.addEventListener("click", () => {
+    const { count, level } = soloPrefs();
     enterSolo(name(), Array<CpuLevel>(count).fill(level));
   });
   ui.querySelector<HTMLSelectElement>(".quality")!.addEventListener("change", (ev) => {
@@ -162,6 +254,22 @@ function renderTitle() {
     setQuality(v);
     stage?.setQuality(v);
   });
+}
+
+/** タイトルの中の画面切り替え(メニュー・みんなで・1人で・はじめての方へ) */
+function bindTitleNav() {
+  const go = (sel: string, view: typeof state.titleView) =>
+    ui.querySelectorAll(sel).forEach((b) =>
+      b.addEventListener("click", () => {
+        state.titleView = view;
+        state.error = "";
+        render();
+      }),
+    );
+  go(".to-menu", "menu");
+  go(".to-guide", "guide");
+  go(".to-online, .guide-online", "online");
+  go(".to-solo, .guide-solo", "solo");
 }
 
 function enterRoom(code: string, name: string) {
@@ -186,6 +294,10 @@ function soloPrefs(): { count: number; level: CpuLevel } {
   } catch {
     return { count: 2, level: "dealer" };
   }
+}
+
+function saveSoloPrefs(p: { count: number; level: CpuLevel }) {
+  localStorage.setItem("ma.solo", JSON.stringify(p));
 }
 
 /** 1人モード: 中継サーバーを使わず、手元で Game と CPU を動かす */
@@ -218,6 +330,8 @@ function leaveRoom() {
   state.secret = null;
   state.finale = null;
   state.screen = "title";
+  // 入れなかった・切れたときは、理由と一緒にコードを入れ直せる画面へ戻す
+  state.titleView = state.error ? (state.code === "1人" ? "solo" : "online") : "menu";
   forgetLastRoom();
   stage?.clear();
   stage?.setPeople([]);
