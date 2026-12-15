@@ -110,7 +110,26 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
   const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
   const sum = bids.reduce((s, b) => s + b, 0);
   if (sum > budget) bids = bids.map((b) => Math.floor((b * budget) / sum));
+  if (v.twist === "reserve") bids = fitReserve(bids, values, budget);
   return bids;
+}
+
+/**
+ * 最低値の札の夜: 予算で縮めて最低額を割った入札は数えられないので、
+ * 値打ちの高い品から順に最低額まで戻し、予算に収まらない品はあきらめて0枚にする
+ */
+function fitReserve(bids: number[], values: number[], budget: number): number[] {
+  const out = [...bids];
+  const order = out.map((_, i) => i).sort((a, b) => values[b] - values[a]);
+  let spent = out.reduce((s, b) => s + (b >= RESERVE_MIN ? b : 0), 0);
+  for (const i of order) {
+    if (out[i] === 0 || out[i] >= RESERVE_MIN) continue;
+    if (spent + RESERVE_MIN <= budget) {
+      out[i] = RESERVE_MIN;
+      spent += RESERVE_MIN;
+    } else out[i] = 0;
+  }
+  return out;
 }
 
 /** CPU 1人分。Game から届くメッセージを受けて、少し間を置いて入札・「次へ」を送る */
