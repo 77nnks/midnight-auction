@@ -35,3 +35,12 @@ td.win { color: #120d18; background: #e8c372; font-weight: bold; }
 .my-orders { align-self: center; background: rgba(40, 28, 12, 0.9); border: 1px dashed #e8c372; border-radius: 8px; padding: 6px 14px; font-size: 14px; }
 .my-orders h3 { margin: 0 0 4px; font-size: 13px; opacity: 0.8; }
 .timer { margin-left: 8px; color: #ffd27a; }
+/* 今夜の趣向 */
+.twist { display: flex; flex-direction: column; gap: 2px; background: rgba(75, 29, 94, 0.55); border-left: 4px solid #c58be0; border-radius: 6px; padding: 6px 10px; margin-bottom: 10px; font-size: 14px; }
+.twist b { color: #f0d0ff; }
+.twist-quiet { background: rgba(40, 30, 50, 0.5); border-left-color: #6b5536; }
+.lot.veiled { color: #d9b8ee; }
+.lot-note { font-style: normal; font-size: 12px; background: #c58be0; color: #120d18; border-radius: 4px; padding: 0 6px; align-self: flex-start; }
+th .lot-note { margin-left: 4px; }
+td.void { text-decoration: line-through; opacity: 0.6; }
+.settle { margin: 0 0 10px; padding-left: 18px; font-size: 14px; }

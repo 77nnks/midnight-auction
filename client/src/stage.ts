@@ -5,10 +5,10 @@ import type { ItemKind } from "../../shared/src/protocol";
 import { getQuality, type Quality } from "./prefs";
 
 export interface Stage {
-  /** 台座に今回の出品物を並べる */
-  showLots(lots: ItemKind[]): void;
-  /** 公開: 落札された品は持ち上がって光り、流れた品は沈む */
-  showReveal(sold: boolean[]): void;
+  /** 台座に今回の出品物を並べる。null は覆いの品(布をかぶせた形で見せる) */
+  showLots(lots: (ItemKind | null)[]): void;
+  /** 公開: 覆いの品は中身に替わり、落札された品は持ち上がって光り、流れた品は沈む */
+  showReveal(lots: ItemKind[], sold: boolean[]): void;
   /** 台座を空にする(待合室・結末) */
   clear(): void;
   setQuality(q: Quality): void;
@@ -76,6 +76,18 @@ function makeItem(kind: ItemKind): THREE.Object3D {
       break;
     }
   }
+  g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
+  g.userData.kind = kind;
+  return g;
+}
+
+/** 覆いの品: 布をかぶせた形(中身はわからない) */
+function makeVeiled(): THREE.Object3D {
+  const cloth = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.0, 7), new THREE.MeshStandardMaterial({ color: 0x4b1d5e, roughness: 0.8, flatShading: true }));
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 4), new THREE.MeshStandardMaterial({ color: 0xd8b04a, metalness: 0.7, flatShading: true }));
+  knot.position.y = 0.52;
+  const g = new THREE.Group();
+  g.add(cloth, knot);
   g.traverse((o) => ((o as THREE.Mesh).castShadow = true));
   return g;
 }
@@ -158,14 +170,24 @@ export function createStage(container: HTMLElement): Stage | null {
     showLots(lots) {
       clear();
       items = lots.map((k, i) => {
-        const it = makeItem(k);
+        const it = k ? makeItem(k) : makeVeiled();
         it.position.y = 3; // 上から降りてくる
         pedestals[i].add(it);
         return it;
       });
       targets = lots.map(() => ({ y: 1.5, glow: false }));
     },
-    showReveal(sold) {
+    showReveal(lots, sold) {
+      // 覆いの品(や、途中から開いた画面で並んでいない品)を中身に置き換える
+      lots.forEach((k, i) => {
+        if (items[i]?.userData.kind === k) return;
+        const old = items[i];
+        if (old) pedestals[i].remove(old);
+        const it = makeItem(k);
+        it.position.y = old?.position.y ?? 1.5;
+        pedestals[i].add(it);
+        items[i] = it;
+      });
       targets = sold.map((s) => ({ y: s ? 1.9 : 0.7, glow: s }));
     },
     clear,

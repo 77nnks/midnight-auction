@@ -1,9 +1,19 @@
 // 1人モードの CPU の古物商。
 // 自分の注文書・持ち物・金貨と、公開情報(出品・山の残り・ほかの人の持ち物)だけを見て入札する。
 // 入札の決め方(decideBid)は乱数を渡せば結果が決まる形にして、テストできるようにしている。
-import { ITEM_KINDS, type ItemKind, type Order, type PlayerInfo, type ServerMsg, type ClientMsg } from "../../../shared/src/protocol";
+import {
+  ITEM_KINDS,
+  RESERVE_MIN,
+  type ClientMsg,
+  type ItemKind,
+  type Order,
+  type PlayerInfo,
+  type ServerMsg,
+  type TwistKind,
+} from "../../../shared/src/protocol";
 import { countItems } from "./orders";
 import type { Rng } from "./rng";
+import { ALLPAY_LOT, CENTERPIECE_LOT } from "./twists";
 
 export type CpuLevel = "novice" | "dealer" | "expert";
 
@@ -17,7 +27,8 @@ export interface BidView {
   orders: Order[];
   me: PlayerInfo;
   others: PlayerInfo[];
-  lots: ItemKind[];
+  lots: (ItemKind | null)[]; // null は覆いの品
+  twist: TwistKind;
   deckLeft: Record<ItemKind, number>;
   round: number;
   totalRounds: number;
@@ -36,8 +47,9 @@ function missing(order: Order, have: Record<ItemKind, number>): Record<ItemKind,
  */
 export function itemValues(v: BidView): number[] {
   const have = countItems(v.me.items);
-  const onTable = countItems(v.lots);
-  return v.lots.map((k) => {
+  const known = v.lots.filter((k): k is ItemKind => k !== null);
+  const onTable = countItems(known);
+  const valueOf = (k: ItemKind) => {
     let value = 1;
     for (const o of v.orders) {
       const m = missing(o, have);
@@ -48,12 +60,19 @@ export function itemValues(v: BidView): number[] {
       value += o.points / total;
     }
     return value;
+  };
+  return v.lots.map((k) => {
+    if (k !== null) return valueOf(k);
+    // 覆いの品: 山に残っている品の割合で見込む
+    const total = ITEM_KINDS.reduce((s, x) => s + v.deckLeft[x], 0);
+    if (total === 0) return 1;
+    return ITEM_KINDS.reduce((s, x) => s + (valueOf(x) * v.deckLeft[x]) / total, 0);
   });
 }
 
 /** ほかの人が集めていそうな品(2つ以上持っている種類)。目利きはここに競りかける */
-function rivalsCollect(others: PlayerInfo[]): Set<ItemKind> {
-  const s = new Set<ItemKind>();
+function rivalsCollect(others: PlayerInfo[]): Set<ItemKind | null> {
+  const s = new Set<ItemKind | null>();
   for (const p of others) {
     const c = countItems(p.items);
     for (const k of ITEM_KINDS) if (c[k] >= 2 && p.coins > 0) s.add(k);
@@ -69,15 +88,23 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
   let bids = values.map((val, i) => {
     let b: number;
     if (level === "novice") {
-      // 注文書に要る品だけ。額はおおまかで、ばらつきが大きい
+      // 注文書に要る品だけ。額はおおまかで、ばらつきが大きい。趣向はあまり気にしない
       if (val <= 1) return 0;
       b = val * (0.5 + rng());
     } else {
+      // 目玉の一品は2点もらえる見込みで高めに見る
+      if (v.twist === "centerpiece" && i === CENTERPIECE_LOT) val *= 1.6;
       b = val * (0.9 + rng() * 0.3);
       if (val <= 1) b = rng() < 0.3 ? 1 : 0; // 余り物は安く拾うことがある
       if (level === "expert" && rivals.has(v.lots[i])) b += val > 1 ? 2 : 1 + rng() * 2; // 相手の本命に競りかける
+      // 次点払いは自分の額を払わないので強気に。全員払いの品は負けても払うので控えめに
+      if (v.twist === "secondPrice") b *= 1.3;
+      if (v.twist === "allPay" && i === ALLPAY_LOT) b *= val > 1 ? 0.6 : 0;
     }
-    return Math.max(0, Math.round(b));
+    b = Math.max(0, Math.round(b));
+    // 最低値の札: 数えられない額は出さない(本当に欲しければ最低額まで上げる)
+    if (v.twist === "reserve" && b > 0 && b < RESERVE_MIN) b = level !== "novice" && val >= RESERVE_MIN ? RESERVE_MIN : 0;
+    return b;
   });
   // 使ってよい額: 残りラウンドに配分する(最後のほうほど使い切る)。見習いは配分を考えない
   const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
@@ -115,6 +142,7 @@ export class CpuAgent {
         me,
         others: msg.players.filter((p) => p.id !== this.id),
         lots: ph.lots,
+        twist: ph.twist,
         deckLeft: msg.deckLeft,
         round: ph.round,
         totalRounds: ph.totalRounds,
