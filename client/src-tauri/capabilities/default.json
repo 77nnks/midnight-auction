@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "メインウィンドウの権限(ファイルやシェルには触らない。設定画面の全画面・大きさ変更と、自動更新の確認・入れ替え後の再起動だけ許可)",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen",
+    "core:window:allow-set-size",
+    "core:window:allow-center",
+    "updater:default",
+    "process:allow-restart"
+  ]
+}

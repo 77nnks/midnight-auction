@@ -1,0 +1,279 @@
+// 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
+import "./style.css";
+import { BANTO_ID, ITEM_LABEL, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { APP_BUILD, Connection, createRoom, forgetLastRoom } from "./net";
+import { getQuality, setQuality, type Quality } from "./prefs";
+import { createStage } from "./stage";
+
+type Room = Extract<ServerMsg, { t: "room" }>;
+
+const state = {
+  screen: "title" as "title" | "room",
+  conn: null as Connection | null,
+  playerId: null as string | null,
+  code: "",
+  room: null as Room | null,
+  orders: [] as Order[],
+  finale: null as FinaleResult | null,
+  clockOffset: 0,
+  error: "",
+  bidError: "",
+  lastStageKey: "",
+  draft: [0, 0, 0] as number[], // 入札の入力中の値(ほかの人が封をして画面が描き直されても消えないように)
+};
+
+const app = document.getElementById("app")!;
+app.innerHTML = `<div class="stage-wrap"></div><div class="ui"></div>`;
+const stageWrap = app.querySelector<HTMLElement>(".stage-wrap")!;
+const ui = app.querySelector<HTMLElement>(".ui")!;
+const stage = createStage(stageWrap);
+
+function esc(s: string): string {
+  return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+function needsText(o: Order): string {
+  return (Object.entries(o.needs) as [ItemKind, number][]).map(([k, n]) => `${ITEM_LABEL[k]}×${n}`).join("、");
+}
+
+function secondsLeft(endsAt: number): number {
+  return Math.max(0, Math.ceil((endsAt - (Date.now() + state.clockOffset)) / 1000));
+}
+
+function nameOf(id: string): string {
+  if (id === BANTO_ID) return "番頭";
+  return state.room?.players.find((p) => p.id === id)?.name ?? "?";
+}
+
+// --- タイトル ---
+
+function renderTitle() {
+  const q = getQuality();
+  ui.innerHTML = `
+    <div class="panel title">
+      <h1>闇の競り市</h1>
+      <p class="sub">秘密の注文書を胸に、同時に入札する読み合いのパーティゲーム(試作)</p>
+      <label>名前 <input class="name" maxlength="12" value="${esc(localStorage.getItem("ma.name") ?? "")}" placeholder="古物商"></label>
+      <div class="row"><button class="create">競り市を開く(部屋を作る)</button></div>
+      <div class="row"><input class="code" maxlength="4" placeholder="部屋コード"><button class="join">参加する</button></div>
+      <label>画質 <select class="quality"><option value="high"${q === "high" ? " selected" : ""}>高</option><option value="low"${q === "low" ? " selected" : ""}>低(軽い)</option></select></label>
+      ${stage ? "" : `<p class="note">この環境では3D表示が使えないため、画面だけで遊びます。</p>`}
+      ${state.error ? `<p class="error">${esc(state.error)}</p>` : ""}
+      <p class="build">版 ${esc(APP_BUILD)}</p>
+    </div>`;
+  const nameInput = ui.querySelector<HTMLInputElement>(".name")!;
+  const name = () => {
+    localStorage.setItem("ma.name", nameInput.value.trim());
+    return nameInput.value.trim() || "古物商";
+  };
+  ui.querySelector(".create")!.addEventListener("click", async () => {
+    try {
+      const code = await createRoom();
+      enterRoom(code, name());
+    } catch (e) {
+      state.error = (e as Error).message;
+      render();
+    }
+  });
+  ui.querySelector(".join")!.addEventListener("click", () => {
+    const code = ui.querySelector<HTMLInputElement>(".code")!.value.trim().toUpperCase();
+    if (/^[A-Z]{4}$/.test(code)) enterRoom(code, name());
+  });
+  ui.querySelector<HTMLSelectElement>(".quality")!.addEventListener("change", (ev) => {
+    const v = (ev.target as HTMLSelectElement).value as Quality;
+    setQuality(v);
+    stage?.setQuality(v);
+  });
+}
+
+function enterRoom(code: string, name: string) {
+  state.code = code;
+  state.error = "";
+  state.screen = "room";
+  state.conn = new Connection(code, name, onMessage, (s) => {
+    if (s === "lost") {
+      state.error = "接続が切れました";
+      leaveRoom();
+    }
+  });
+  state.conn.connect();
+  render();
+}
+
+function leaveRoom() {
+  state.conn?.close();
+  state.conn = null;
+  state.room = null;
+  state.orders = [];
+  state.finale = null;
+  state.screen = "title";
+  forgetLastRoom();
+  stage?.clear();
+  render();
+}
+
+function onMessage(msg: ServerMsg) {
+  switch (msg.t) {
+    case "welcome":
+      state.playerId = msg.playerId;
+      return;
+    case "room":
+      state.room = msg;
+      state.clockOffset = msg.serverTime - Date.now();
+      if (msg.phase.kind !== "bidding") state.bidError = "";
+      break;
+    case "orders":
+      state.orders = msg.orders;
+      break;
+    case "bidResult":
+      state.bidError = msg.ok ? "" : (msg.message ?? "入札できませんでした");
+      break;
+    case "finale":
+      state.finale = msg.result;
+      break;
+    case "error":
+      state.error = msg.message;
+      leaveRoom();
+      return;
+  }
+  render();
+}
+
+// --- 部屋の中 ---
+
+function playersBar(room: Room): string {
+  return `<div class="players">${room.players
+    .map((p) => {
+      const sealed = room.sealedIds.includes(p.id);
+      const ready = room.readyIds.includes(p.id);
+      return `<div class="player${p.id === state.playerId ? " me" : ""}${p.connected ? "" : " off"}">
+        <b>${p.isHost ? "👑 " : ""}${esc(p.name)}</b>
+        <span class="coins">金貨 ${p.coins}</span>
+        <span class="items">${p.items.map((k) => ITEM_LABEL[k]).join("・") || "—"}</span>
+        ${sealed ? `<span class="tag">封</span>` : ""}${ready ? `<span class="tag">OK</span>` : ""}
+      </div>`;
+    })
+    .join("")}</div>`;
+}
+
+function ordersPanel(): string {
+  if (!state.orders.length) return "";
+  return `<div class="my-orders"><h3>あなたの注文書(自分だけに見えています)</h3>${state.orders
+    .map((o) => `<div class="order"><b>${esc(o.name)}</b> ${needsText(o)} → <b>${o.points}点</b></div>`)
+    .join("")}</div>`;
+}
+
+function renderRoom() {
+  const room = state.room;
+  if (!room) {
+    ui.innerHTML = `<div class="panel">部屋 ${esc(state.code)} に接続しています…</div>`;
+    return;
+  }
+  const me = room.players.find((p) => p.id === state.playerId);
+  const ph = room.phase;
+  syncStage(room);
+  let body = "";
+  if (ph.kind === "lobby") {
+    const canStart = me?.isHost && room.players.length >= 2;
+    body = `<div class="panel lobby">
+      <p>部屋コード</p><div class="big-code">${esc(state.code)}</div>
+      <p>2〜4人で遊べます。2人のときは番頭(NPC)も入札に加わります。</p>
+      ${me?.isHost ? `<button class="start"${canStart ? "" : " disabled"}>競りを始める</button>` : `<p>部屋主が始めるのを待っています</p>`}
+    </div>`;
+  } else if (ph.kind === "intro") {
+    body = `<div class="panel intro">
+      <h2>開幕</h2>
+      <p>毎ラウンド3品が出品されます。持っている金貨を好きに割り振って「封をする」と、全員の入札が同時に公開されます。</p>
+      <p>いちばん高い人が落札して払います。<b>最高額が同額なら流れて、誰も払いません。</b>全8ラウンド、毎ラウンド金貨+2枚。</p>
+      <p>得点 = 仕上がった注文書の点 + 使わなかった品1つ1点 + 残った金貨3枚で1点</p>
+      <button class="ready-btn"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>準備OK</button>
+      <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span>
+    </div>`;
+  } else if (ph.kind === "bidding") {
+    const sealed = room.sealedIds.includes(state.playerId ?? "");
+    body = `<div class="panel bidding">
+      <h2>第${ph.round}/${ph.totalRounds}ラウンド 入札 <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></h2>
+      <div class="lots">${ph.lots
+        .map(
+          (k, i) => `<label class="lot">${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>
+            <input class="bid-input" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}></label>`,
+        )
+        .join("")}</div>
+      ${sealed ? `<p class="sealed">封をしました。ほかの人を待っています。</p>` : `<button class="seal">封をする</button> <span class="sum"></span>`}
+      ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
+    </div>`;
+  } else if (ph.kind === "reveal") {
+    const bidders = Object.keys(ph.result.bids);
+    body = `<div class="panel reveal">
+      <h2>第${ph.round}ラウンド 公開</h2>
+      <table><tr><th></th>${ph.lots.map((k) => `<th>${ITEM_LABEL[k]}</th>`).join("")}</tr>
+      ${bidders
+        .map(
+          (id) =>
+            `<tr><td>${esc(nameOf(id))}</td>${ph.result.bids[id].map((a, i) => `<td class="${ph.result.winners[i] === id ? "win" : ""}">${a}</td>`).join("")}</tr>`,
+        )
+        .join("")}
+      <tr class="result"><td>結果</td>${ph.result.winners
+        .map((w, i) => `<td>${w ? `${esc(nameOf(w))}が落札` : ph.result.tied[i] ? "同額で流れた" : "流れた"}</td>`)
+        .join("")}</tr></table>
+      <button class="ready-btn"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button>
+      <span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span>
+    </div>`;
+  } else if (ph.kind === "finale" && state.finale) {
+    body = `<div class="panel finale"><h2>結末</h2>${state.finale.scores
+      .map(
+        (s, i) => `<div class="score-row"><b>${i + 1}位 ${esc(s.name)} ${s.score}点</b>
+          <small>注文書 ${s.orderPoints}点 / 余った品 ${s.leftoverItems}点 / 金貨 ${s.coins}枚</small>
+          <div>${s.orders.map((o) => `${s.completed.includes(o.id) ? "✔" : "✘"} ${esc(o.name)}(${needsText(o)})`).join("<br>")}</div></div>`,
+      )
+      .join("")}
+      ${me?.isHost ? `<button class="rematch">もう一度(待合室へ)</button>` : ""}
+    </div>`;
+  }
+  ui.innerHTML = `<div class="top"><span>部屋 ${esc(state.code)}</span><button class="leave">退出</button></div>${playersBar(room)}${body}${ph.kind !== "lobby" && ph.kind !== "finale" ? ordersPanel() : ""}`;
+
+  ui.querySelector(".leave")?.addEventListener("click", leaveRoom);
+  ui.querySelector(".start")?.addEventListener("click", () => state.conn?.send({ t: "start" }));
+  ui.querySelector(".ready-btn")?.addEventListener("click", () => state.conn?.send({ t: "ready" }));
+  ui.querySelector(".rematch")?.addEventListener("click", () => state.conn?.send({ t: "rematch" }));
+  const inputs = [...ui.querySelectorAll<HTMLInputElement>(".bid-input")];
+  const sum = ui.querySelector(".sum");
+  const updateSum = () => sum && (sum.textContent = `合計 ${inputs.reduce((s, x) => s + (Number(x.value) || 0), 0)} / ${me?.coins ?? 0}枚`);
+  inputs.forEach((x, i) =>
+    x.addEventListener("input", () => {
+      state.draft[i] = Math.max(0, Math.floor(Number(x.value) || 0));
+      updateSum();
+    }),
+  );
+  updateSum();
+  ui.querySelector(".seal")?.addEventListener("click", () => {
+    if (ph.kind !== "bidding") return;
+    state.conn?.send({ t: "bid", round: ph.round, amounts: inputs.map((x) => Math.max(0, Math.floor(Number(x.value) || 0))) });
+  });
+}
+
+/** 段階が変わったときだけ舞台を動かす(準備状態の再通知では動かさない) */
+function syncStage(room: Room) {
+  const ph = room.phase;
+  const key = `${ph.kind}:${"round" in ph ? ph.round : ""}`;
+  if (key === state.lastStageKey) return;
+  state.lastStageKey = key;
+  if (ph.kind === "bidding") {
+    state.draft = ph.lots.map(() => 0);
+    stage?.showLots(ph.lots);
+  }
+  else if (ph.kind === "reveal") stage?.showReveal(ph.result.winners.map((w) => w !== null && w !== BANTO_ID));
+  else stage?.clear();
+}
+
+function render() {
+  if (state.screen === "title") renderTitle();
+  else renderRoom();
+}
+
+// 入力中の値を消さないよう、残り時間は数字だけ書き換える
+setInterval(() => {
+  for (const el of ui.querySelectorAll<HTMLElement>(".timer")) el.textContent = `${secondsLeft(Number(el.dataset.ends))}秒`;
+}, 250);
+
+render();

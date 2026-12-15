@@ -1,0 +1,114 @@
+# Windows版のzipとインストーラ(自動更新つき)を作る。main にクライアントの変更が入ると release.yml から呼ばれ、GitHub の Releases に載る。
+# 手動で実行したときは、実行結果ページの Artifacts からダウンロードする。
+name: Build Windows zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "中継サーバーのURL。空なら公開済みのサーバー(midnight-auction.wanco-online.workers.dev)"
+        required: false
+  workflow_call:
+    inputs:
+      release:
+        description: "Releases に載せるか"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/src-tauri
+      - run: npm ci
+      - name: Build
+        shell: bash
+        env:
+          VITE_SERVER_URL: ${{ inputs.server_url || vars.SERVER_URL }}
+          # Releases に載せるときは build-N をタイトルに出す(載せない試しのビルドは「試作 N」)
+          VITE_APP_BUILD: ${{ inputs.release && format('build-{0}', github.run_number) || format('試作 {0}', github.run_number) }}
+          # 自動更新の署名鍵(パスワードなし)。Releases に載せるときは必須
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        run: |
+          # 自動更新は版の数字で新旧を比べるので、ビルドごとに 0.1.<実行番号> にする
+          VERSION="0.1.${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            CONFIG="{\"version\":\"$VERSION\"}"
+          elif [ "${{ inputs.release }}" = "true" ]; then
+            echo "::error::署名鍵(Secrets の TAURI_SIGNING_PRIVATE_KEY)がないため、自動更新できる版を作れません"
+            exit 1
+          else
+            # 署名鍵がない試しのビルドは、更新用のファイルを作らない
+            CONFIG="{\"version\":\"$VERSION\",\"bundle\":{\"createUpdaterArtifacts\":false}}"
+          fi
+          npm run tauri -w client -- build --config "$CONFIG"
+      - name: Zip とインストーラ
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item client/src-tauri/target/release/midnight-auction.exe out/
+          Copy-Item docs/how-to-play.txt out/遊び方.txt
+          Compress-Archive -Path out/* -DestinationPath midnight-auction-windows.zip
+          $setup = Get-ChildItem client/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Copy-Item $setup.FullName midnight-auction-setup.exe
+          if (Test-Path "$($setup.FullName).sig") { Copy-Item "$($setup.FullName).sig" midnight-auction-setup.exe.sig }
+      - name: 更新情報(latest.json)
+        if: ${{ inputs.release }}
+        shell: bash
+        run: |
+          jq -n --arg v "$VERSION" --arg sig "$(cat midnight-auction-setup.exe.sig)" \
+            --arg url "https://github.com/${{ github.repository }}/releases/download/build-${{ github.run_number }}/midnight-auction-setup.exe" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{version: $v, notes: "新しい版", pub_date: $date, platforms: {"windows-x86_64": {signature: $sig, url: $url}}}' > latest.json
+          cat latest.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midnight-auction-windows
+          path: |
+            midnight-auction-windows.zip
+            midnight-auction-setup.exe
+      - name: Releases に載せる
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          # 説明文は .github/release-notes.md から作る({{SHA}} をコミットに置き換える)
+          sed "s/{{SHA}}/${GITHUB_SHA::7}/g" .github/release-notes.md > notes.md
+          gh release create "$TAG" midnight-auction-setup.exe midnight-auction-windows.zip latest.json \
+            --target "${{ github.sha }}" --latest \
+            --title "Windows版 $(date -u +%Y-%m-%d) #${{ github.run_number }}" \
+            --notes-file notes.md
+      - name: 公開したファイルをダウンロードしてビルド結果と照合
+        if: ${{ inputs.release }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in 1 2 3; do
+            if gh release download "build-${{ github.run_number }}" --dir "published-$attempt"; then
+              for f in midnight-auction-windows.zip midnight-auction-setup.exe latest.json; do
+                git diff --no-index -- "$f" "published-$attempt/$f"
+              done
+              # 自動更新が見に行く「最新」の latest.json が、今回の版を指しているか
+              curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/latest.json" | jq -e --arg v "$VERSION" '.version == $v'
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::公開したファイルを取得できませんでした"
+          exit 1

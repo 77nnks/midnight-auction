@@ -1,0 +1,24 @@
+name: 不具合
+description: 動かない・おかしい・見づらいところ
+labels: ["不具合"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 何が起きたか
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: どうやったら起きたか
+      description: 1人モード/何人で遊んでいたか、どの画面で何をしたか
+  - type: textarea
+    id: expected
+    attributes:
+      label: 本当はどうなってほしいか
+  - type: textarea
+    id: shots
+    attributes:
+      label: 画面やエラー表示
+      description: 画面上の赤い帯のエラー文言やスクリーンショットがあれば貼ってください。

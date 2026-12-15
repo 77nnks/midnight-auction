@@ -1,0 +1,37 @@
+/* 試作の見た目。3Dの舞台を全面に敷き、その上に操作の画面を重ねる */
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #120d18; color: #f3e9d2; font-family: "Yu Gothic UI", "Hiragino Sans", sans-serif; overflow: hidden; }
+#app { position: relative; width: 100vw; height: 100vh; }
+.stage-wrap { position: absolute; inset: 0; }
+.stage-canvas { width: 100%; height: 100%; display: block; }
+.ui { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 8px; padding: 12px; overflow: auto; pointer-events: none; }
+.ui > * { pointer-events: auto; }
+.panel { background: rgba(20, 14, 26, 0.86); border: 1px solid #6b5536; border-radius: 10px; padding: 14px 18px; max-width: 760px; align-self: center; width: 100%; }
+.title { margin-top: 8vh; display: flex; flex-direction: column; gap: 10px; }
+h1 { margin: 0; font-size: 40px; letter-spacing: 0.1em; color: #e8c372; }
+h2 { margin: 0 0 8px; font-size: 20px; color: #e8c372; }
+.sub, .note, .build { opacity: 0.8; margin: 0; }
+.build { font-size: 12px; text-align: right; }
+.row { display: flex; gap: 8px; }
+input, select, button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #6b5536; background: #241a2e; color: inherit; }
+button { background: #6b4a1f; cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+.error { color: #ff8a8a; }
+.top { display: flex; justify-content: space-between; align-items: center; }
+.players { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.player { background: rgba(20, 14, 26, 0.86); border: 1px solid #4a3b2a; border-radius: 8px; padding: 6px 10px; display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.player.me { border-color: #e8c372; }
+.player.off { opacity: 0.5; }
+.tag { background: #e8c372; color: #120d18; border-radius: 4px; padding: 0 6px; font-size: 12px; }
+.big-code { font-size: 48px; letter-spacing: 0.3em; color: #e8c372; }
+.lobby, .intro, .bidding, .reveal, .finale { margin-top: auto; }
+.lots { display: flex; gap: 10px; margin-bottom: 10px; }
+.lot { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.lot input { width: 100%; font-size: 20px; }
+table { border-collapse: collapse; width: 100%; margin-bottom: 10px; }
+td, th { border-bottom: 1px solid #4a3b2a; padding: 4px 8px; text-align: center; }
+td.win { color: #120d18; background: #e8c372; font-weight: bold; }
+.score-row { padding: 6px 0; border-bottom: 1px solid #4a3b2a; }
+.my-orders { align-self: center; background: rgba(40, 28, 12, 0.9); border: 1px dashed #e8c372; border-radius: 8px; padding: 6px 14px; font-size: 14px; }
+.my-orders h3 { margin: 0 0 4px; font-size: 13px; opacity: 0.8; }
+.timer { margin-left: 8px; color: #ffd27a; }

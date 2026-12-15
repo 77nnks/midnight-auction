@@ -1,0 +1,75 @@
+# main に変更が入ったら、確認(CI)を通したうえで自動で公開する。
+# 前回公開できたところ(タグ last-release)からの差分で判断するので、途中の回が飛ばされても変更は漏れない。
+# - server/ か shared/ が変わった → 中継サーバーをデプロイ
+# - client/ か shared/ か docs/ が変わった → Windows版zipを作って Releases に載せる
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  changes:
+    name: 変わった場所を調べる
+    runs-on: ubuntu-latest
+    outputs:
+      server: ${{ steps.diff.outputs.server }}
+      client: ${{ steps.diff.outputs.client }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          if git rev-parse -q --verify "refs/tags/last-release" >/dev/null; then BEFORE=last-release; else BEFORE="${{ github.sha }}~1"; fi
+          echo "比べる元: $BEFORE"
+          FILES=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+          echo "$FILES"
+          echo "server=$(echo "$FILES" | grep -qE '^(server|shared)/|^package(-lock)?\.json$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "client=$(echo "$FILES" | grep -qE '^(client|shared|docs)/|^package(-lock)?\.json$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: [ci, changes]
+    if: needs.changes.outputs.server == 'true'
+    uses: ./.github/workflows/deploy-server.yml
+    secrets: inherit
+
+  windows:
+    needs: [ci, changes, deploy]
+    # サーバーの変更がある場合は、新しい版の応答を確認してからクライアントを公開する。
+    if: >-
+      ${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' &&
+          needs.changes.outputs.client == 'true' &&
+          (needs.changes.outputs.server == 'true' && needs.deploy.result == 'success' ||
+           needs.changes.outputs.server == 'false' && needs.deploy.result == 'skipped') }}
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      release: true
+    secrets: inherit
+
+  mark:
+    name: 公開済みの印を進める
+    needs: [ci, changes, deploy, windows]
+    if: >-
+      ${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' &&
+          (needs.changes.outputs.server == 'true' && needs.deploy.result == 'success' ||
+           needs.changes.outputs.server == 'false' && needs.deploy.result == 'skipped') &&
+          (needs.changes.outputs.client == 'true' && needs.windows.result == 'success' ||
+           needs.changes.outputs.client == 'false' && needs.windows.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git tag -f last-release "${{ github.sha }}"
+          git push -f origin refs/tags/last-release

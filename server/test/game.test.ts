@@ -1,0 +1,218 @@
+import { describe, expect, it } from "vitest";
+import { BANTO_ID, type ClientMsg, type ServerMsg } from "../../shared/src/protocol";
+import { DEFAULT_RULES, Game, resolveLots, validateBid, type GameIO } from "../src/game/game";
+import { ORDER_POOL, dealOrders, makeDeck, scoreHand } from "../src/game/orders";
+import { seededRng } from "../src/game/rng";
+
+/** 時間を手で進められる GameIO */
+function fakeIO(seed = 1) {
+  let now = 0;
+  let id = 0;
+  const timers: { at: number; fn: () => void; alive: boolean }[] = [];
+  const inbox = new Map<string, ServerMsg[]>();
+  const io: GameIO = {
+    send: (pid, msg) => inbox.set(pid, [...(inbox.get(pid) ?? []), msg]),
+    now: () => now,
+    setTimer: (ms, fn) => {
+      const t = { at: now + ms, fn, alive: true };
+      timers.push(t);
+      return () => (t.alive = false);
+    },
+    rng: seededRng(seed),
+    newId: () => `p${++id}`,
+  };
+  const advance = (ms: number) => {
+    const end = now + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.alive && t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) break;
+      next.alive = false;
+      now = next.at;
+      next.fn();
+    }
+    now = end;
+  };
+  const last = <T extends ServerMsg["t"]>(pid: string, t: T) =>
+    [...(inbox.get(pid) ?? [])].reverse().find((m) => m.t === t) as Extract<ServerMsg, { t: T }> | undefined;
+  return { io, advance, last, inbox };
+}
+
+function setup(n: number, seed = 1) {
+  const f = fakeIO(seed);
+  const game = new Game("ABCD", f.io);
+  const ids = Array.from({ length: n }, (_, i) => game.join(`P${i + 1}`) as string);
+  const send = (pid: string, msg: ClientMsg) => game.handle(pid, msg);
+  const phase = (pid = ids[0]) => f.last(pid, "room")!.phase;
+  return { ...f, game, ids, send, phase };
+}
+
+describe("落札の決まり方", () => {
+  it("最高額の人が落札する", () => {
+    const r = resolveLots({ a: [3, 0, 1], b: [2, 5, 0] }, 3);
+    expect(r.winners).toEqual(["a", "b", "a"]);
+    expect(r.tied).toEqual([false, false, false]);
+  });
+  it("最高額が同額なら流れる", () => {
+    const r = resolveLots({ a: [4, 1, 0], b: [4, 0, 0], c: [1, 1, 0] }, 3);
+    expect(r.winners).toEqual([null, null, null]);
+    expect(r.tied).toEqual([true, true, false]);
+  });
+  it("全員0枚なら流れる(同額扱いにはしない)", () => {
+    const r = resolveLots({ a: [0], b: [0] }, 1);
+    expect(r.winners).toEqual([null]);
+    expect(r.tied).toEqual([false]);
+  });
+});
+
+describe("入札の確認", () => {
+  it("持っている金貨を超える入札は受け付けない", () => {
+    expect(validateBid([5, 5, 6], 3, 15)).toMatch(/超えています/);
+    expect(validateBid([5, 5, 5], 3, 15)).toBeNull();
+  });
+  it("形が違う・負の数・小数は受け付けない", () => {
+    expect(validateBid([1, 2], 3, 15)).not.toBeNull();
+    expect(validateBid([-1, 0, 0], 3, 15)).not.toBeNull();
+    expect(validateBid([1.5, 0, 0], 3, 15)).not.toBeNull();
+    expect(validateBid("x", 3, 15)).not.toBeNull();
+  });
+});
+
+describe("山と注文書", () => {
+  it("山は6種類×5点の30点", () => {
+    const deck = makeDeck(seededRng(3));
+    expect(deck).toHaveLength(30);
+    expect(new Set(deck).size).toBe(6);
+  });
+  it("4人に2枚ずつ、重ならずに配れる", () => {
+    const hands = dealOrders(seededRng(5), 4);
+    const ids = hands.flat().map((o) => o.id);
+    expect(ids).toHaveLength(8);
+    expect(new Set(ids).size).toBe(8);
+    expect(ORDER_POOL.length).toBeGreaterThanOrEqual(8);
+  });
+  it("得点: 仕上がった注文書 + 余った品 + 金貨3枚で1点", () => {
+    const watch = ORDER_POOL.find((o) => o.id === "watchmaker")!; // 時計2・宝石箱1 → 14点
+    const col = ORDER_POOL.find((o) => o.id === "collector")!; // 肖像画3 → 18点
+    const s = scoreHand([watch, col], ["watch", "watch", "jewelbox", "portrait", "mask"], 7);
+    expect(s.completed).toEqual(["watchmaker"]);
+    expect(s.orderPoints).toBe(14);
+    expect(s.leftoverItems).toBe(2);
+    expect(s.score).toBe(14 + 2 + 2);
+  });
+  it("品が足りないときは、得点が高くなるほうの注文書を仕上げる", () => {
+    const a = { id: "a", name: "A", needs: { watch: 2 }, points: 10 } as const;
+    const b = { id: "b", name: "B", needs: { watch: 2, mask: 1 }, points: 16 } as const;
+    const s = scoreHand([a, b], ["watch", "watch", "mask"], 0);
+    expect(s.completed).toEqual(["b"]);
+    expect(s.score).toBe(16);
+  });
+});
+
+describe("1試合の進行", () => {
+  it("1人では始められない。部屋主が2人以上で始めると注文書が本人にだけ届く", () => {
+    const one = setup(1);
+    one.send(one.ids[0], { t: "start" });
+    expect(one.phase().kind).toBe("lobby");
+
+    const g = setup(3);
+    g.send(g.ids[1], { t: "start" }); // 部屋主でない
+    expect(g.phase().kind).toBe("lobby");
+    g.send(g.ids[0], { t: "start" });
+    expect(g.phase().kind).toBe("intro");
+    const orders = g.ids.map((id) => g.last(id, "orders")!.orders.map((o) => o.id));
+    expect(orders.every((o) => o.length === 2)).toBe(true);
+    expect(new Set(orders.flat()).size).toBe(6);
+    // 全員への状態には注文書が入らない
+    expect(JSON.stringify(g.last(g.ids[0], "room"))).not.toContain(orders[1][0]);
+  });
+
+  it("全員が封をすると時間を待たずに公開し、落札者が払って品を得る。毎ラウンド金貨+2", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs);
+    const ph = g.phase();
+    expect(ph.kind).toBe("bidding");
+    if (ph.kind !== "bidding") return;
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [5, 0, 0] });
+    expect(g.last(g.ids[0], "room")!.sealedIds).toEqual([g.ids[0]]);
+    g.send(g.ids[1], { t: "bid", round: 1, amounts: [3, 4, 0] });
+    g.send(g.ids[2], { t: "bid", round: 1, amounts: [0, 4, 1] });
+    const rv = g.phase();
+    expect(rv.kind).toBe("reveal");
+    if (rv.kind !== "reveal") return;
+    expect(rv.result.winners).toEqual([g.ids[0], null, g.ids[2]]);
+    const players = g.last(g.ids[0], "room")!.players;
+    expect(players.map((p) => p.coins)).toEqual([15 - 5 + 2, 15 + 2, 15 - 1 + 2]);
+    expect(players[0].items).toEqual([ph.lots[0]]);
+    expect(players[1].items).toEqual([]);
+  });
+
+  it("封は一度だけ。金貨を超える入札は断られて、封をしていない扱いのまま", () => {
+    const g = setup(2);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs);
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [20, 0, 0] });
+    expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false });
+    expect(g.last(g.ids[0], "room")!.sealedIds).toEqual([]);
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [1, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [2, 0, 0] });
+    expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false, message: "もう封をしています" });
+  });
+
+  it("時間切れで封をしていない人は全部0枚。2人のときは番頭も入札する", () => {
+    const g = setup(2, 7);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs);
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [1, 1, 1] });
+    g.advance(DEFAULT_RULES.biddingMs);
+    const rv = g.phase();
+    expect(rv.kind).toBe("reveal");
+    if (rv.kind !== "reveal") return;
+    expect(rv.result.bids[g.ids[1]]).toEqual([0, 0, 0]);
+    const banto = rv.result.bids[BANTO_ID];
+    expect(banto).toHaveLength(3);
+    expect(banto.every((b) => b >= 0 && b <= DEFAULT_RULES.bantoMaxBid)).toBe(true);
+  });
+
+  it("3人以上では番頭は入札しない", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs + DEFAULT_RULES.biddingMs);
+    const rv = g.phase();
+    if (rv.kind !== "reveal") throw new Error(rv.kind);
+    expect(rv.result.bids[BANTO_ID]).toBeUndefined();
+  });
+
+  it("8ラウンド後に結末になり、全員に同じ得点が届く。部屋主は待合室に戻せる", () => {
+    const g = setup(2);
+    g.send(g.ids[0], { t: "start" });
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
+      expect(g.phase()).toMatchObject({ kind: "bidding", round: r });
+      for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [1, 0, 0] });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    expect(g.phase().kind).toBe("finale");
+    const a = g.last(g.ids[0], "finale")!.result;
+    expect(g.last(g.ids[1], "finale")!.result).toEqual(a);
+    expect(a.scores).toHaveLength(2);
+    expect(a.scores[0].score).toBeGreaterThanOrEqual(a.scores[1].score);
+    g.send(g.ids[0], { t: "rematch" });
+    expect(g.phase().kind).toBe("lobby");
+  });
+
+  it("切断した人は待たずに進み、同じIDで戻ると注文書を送り直す。始まった部屋に新しい人は入れない", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs);
+    g.game.leave(g.ids[2]);
+    g.send(g.ids[0], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    expect(g.phase().kind).toBe("reveal");
+    expect(g.game.join("新顔")).toEqual({ error: "この部屋はもう始まっています" });
+    g.inbox.set(g.ids[2], []);
+    expect(g.game.join("P3", g.ids[2])).toBe(g.ids[2]);
+    g.game.resendState(g.ids[2]);
+    expect(g.last(g.ids[2], "orders")!.orders).toHaveLength(2);
+  });
+});

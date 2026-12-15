@@ -1,0 +1,22 @@
+# 「要確認」ラベルが付いたPRは自動マージさせない関所。
+# のんさんが中身を見てラベルを外すと通り、ほかの確認も済んでいればマージされる。
+name: Gate
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+jobs:
+  review-label:
+    name: 要確認ラベルなし
+    runs-on: ubuntu-latest
+    steps:
+      - name: ラベルを調べる
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          echo "ラベル: $LABELS"
+          if echo "$LABELS" | grep -q '"要確認"'; then
+            echo "::error::「要確認」ラベルが付いています。中身を確認してラベルを外すとマージに進みます。"
+            exit 1
+          fi

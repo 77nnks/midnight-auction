@@ -1,0 +1,21 @@
+name: 要望
+description: 遊んでいて欲しくなった機能や、変えたいところ
+labels: ["要望"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: どうしたいか
+      description: 何がどうなってほしいかを書いてください。
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: きっかけ
+      description: 遊んでいてどんなときに困った・欲しくなったか(あれば)
+  - type: textarea
+    id: shots
+    attributes:
+      label: 画面やメモ
+      description: スクリーンショットを貼ると伝わりやすいです。

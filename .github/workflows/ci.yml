@@ -1,0 +1,105 @@
+# PRごとに動く確認。ここが全部通ったPRだけが自動マージされる。
+# main への反映後は release.yml がこれを呼び出してから公開する。
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: 型チェック・テスト・ビルド
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 通信の形を変えたら版を上げているか
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+          scripts/check-protocol-version.sh "${{ github.event.pull_request.base.sha }}"
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: クライアントのビルド
+        run: npm run build -w client
+
+  e2e:
+    name: 通しの自動プレイ
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: ブラウザの用意
+        run: npx playwright install --with-deps chromium
+      - name: 中継サーバーとクライアントを起動
+        run: |
+          (cd server && nohup npx wrangler dev --port 8787 > ../wrangler.log 2>&1 &)
+          (cd client && nohup npx vite --port 1420 --strictPort > ../vite.log 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null http://localhost:8787/ && curl -sf -o /dev/null http://localhost:1420/; then exit 0; fi
+            sleep 2
+          done
+          cat wrangler.log vite.log; exit 1
+      - name: 中継サーバーのヘルスチェック
+        shell: bash
+        run: |
+          curl -fsS --max-time 10 http://localhost:8787/health |
+            jq -e '.ok == true and .name == "midnight-auction" and (.version | type == "string" and length > 0) and (.protocol | type == "number")'
+      - name: 通信だけの通し確認(smoke)
+        run: |
+          node server/scripts/smoke.mjs http://localhost:8787 2
+          node server/scripts/smoke.mjs http://localhost:8787 4
+      - name: ブラウザで遊ぶ確認(タイトル・2人で8ラウンド)
+        env:
+          SHOTDIR: e2e/out
+        run: node e2e/run.mjs
+      - name: 画面とログを保存
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots
+          path: |
+            e2e/out/
+            wrangler.log
+            vite.log
+          retention-days: 7
+
+  # アプリの中身(Rust・Tauri の設定)や Windows のビルド手順を変えた PR だけ、Windows で実際にビルドしてみる。
+  # (main に入ってから初めて壊れていると分かると、サーバーだけ新しくなって遊べなくなるため)
+  windows-changes:
+    name: Windowsビルドが要るか
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      needed: ${{ steps.diff.outputs.needed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        run: |
+          FILES=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+          echo "needed=$(echo "$FILES" | grep -qE '^client/src-tauri/|^client/package\.json$|^\.github/workflows/(build-windows|release)\.yml$' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  windows:
+    name: Windowsのビルド(試し)
+    needs: windows-changes
+    if: needs.windows-changes.outputs.needed == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/build-windows.yml
+    secrets: inherit

@@ -1,0 +1,60 @@
+// 2人で部屋を作り、8ラウンド入札して結末まで進める(2人なので番頭も入札する)。
+import { openBrowser, newPlayer, shooter, check, URL, bidAndSeal } from "./lib.mjs";
+
+export async function run() {
+  const browser = await openBrowser();
+  const errs = [];
+  const shot = shooter("multi");
+  try {
+    const A = await newPlayer(browser, errs, "A");
+    const B = await newPlayer(browser, errs, "B");
+    await A.goto(URL);
+    await B.goto(URL);
+    await A.fill(".name", "古物商A");
+    await A.click(".create");
+    await A.waitForSelector(".big-code");
+    const code = (await A.textContent(".big-code")).trim();
+    check(/^[A-Z]{4}$/.test(code), `部屋コードが4文字 (${code})`);
+    await B.fill(".name", "古物商B");
+    await B.fill(".code", code);
+    await B.click(".join");
+    await B.waitForSelector(".lobby");
+    await A.waitForFunction(() => document.querySelectorAll(".player").length === 2);
+    await shot(A, "01-lobby");
+    await A.click(".start");
+    await A.waitForSelector(".intro");
+    await B.waitForSelector(".intro");
+    check((await A.$$(".my-orders .order")).length === 2, "注文書が2枚見える");
+    await shot(A, "02-intro");
+    await A.click(".ready-btn");
+    await B.click(".ready-btn");
+    for (let r = 1; r <= 8; r++) {
+      await A.waitForSelector(".bidding");
+      if (r === 1) {
+        // 持っている金貨を超える入札は断られる
+        await A.fill(".bid-input >> nth=0", "99");
+        await A.click(".bidding .seal");
+        await A.waitForSelector(".bidding .error");
+        check(true, "金貨を超える入札は断られる");
+      }
+      await bidAndSeal(A, [1, 0, 0]);
+      await bidAndSeal(B, [0, 1, 0]);
+      await A.waitForSelector(".reveal");
+      await B.waitForSelector(".reveal");
+      if (r === 1) await shot(A, "03-reveal");
+      await A.click(".ready-btn");
+      await B.click(".ready-btn");
+    }
+    check(true, "8ラウンドの入札と公開を終えた");
+    await A.waitForSelector(".finale");
+    await B.waitForSelector(".finale");
+    check((await A.$$(".score-row")).length === 2, "結末に2人の得点が出る");
+    await shot(A, "04-finale");
+    await A.click(".rematch");
+    await A.waitForSelector(".lobby");
+    check(true, "部屋主が待合室に戻せる");
+    check(errs.length === 0, `画面のエラーなし ${errs.join(" / ")}`);
+  } finally {
+    await browser.close();
+  }
+}
