@@ -39,10 +39,15 @@ export function check(cond, msg) {
   console.log(`  ✓ ${msg}`);
 }
 
-/** 入札画面で、3品への入札額を入れて封をする */
-export async function bidAndSeal(p, amounts) {
-  await p.waitForSelector(".bidding .seal");
-  for (let i = 0; i < amounts.length; i++) await p.fill(`.bid-input >> nth=${i}`, String(amounts[i]));
-  await p.click(".bidding .seal");
+/** 入札画面で、lot 番目の品を選んで amount 枚の札を出して封をする。lot が null なら見送る */
+export async function bidAndSeal(p, lot, amount = 1) {
+  await p.waitForSelector(".bidding .lot.pickable");
+  if (lot === null) {
+    await p.click(".bidding .pass");
+  } else {
+    if (!(await p.$(`.lot.pickable.selected[data-i="${lot}"]`))) await p.click(`.lot.pickable[data-i="${lot}"] .lot-head`);
+    await p.fill(".bid-input", String(amount));
+    await p.click(".bidding .seal");
+  }
   await p.waitForSelector(".bidding .sealed, .reveal", { timeout: 10000 });
 }

@@ -4,7 +4,7 @@
 
 ## 概要
 
-身内で遊ぶためのPC向けパーティゲーム。2〜4人が秘密の注文書を持ち、毎ラウンド3品に金貨を伏せて同時に入札する。前作 [kaito-masquerade](https://github.com/77nnks/kaito-masquerade) の中継・版管理・CI・Gate・自動プレイの仕組みを複製して作った。
+身内で遊ぶためのPC向けパーティゲーム。2〜4人が秘密の注文書を持ち、毎ラウンド3品から1品を選んで金貨を伏せ、同時に入札する。前作 [kaito-masquerade](https://github.com/77nnks/kaito-masquerade) の中継・版管理・CI・Gate・自動プレイの仕組みを複製して作った。
 
 - クライアント: Tauri 2 + TypeScript(Vite、フレームワークなし)。3Dの舞台は Three.js(`client/src/stage.ts`)。操作はすべて DOM
 - 通信: Cloudflare Workers + Durable Objects(部屋ごとに1つのDOがWebSocketを中継)

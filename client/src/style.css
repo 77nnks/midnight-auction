@@ -150,7 +150,27 @@ button:disabled { opacity: 0.45; cursor: default; }
 .lots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .lot { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid #4a3b2a; background: rgba(255, 255, 255, 0.04); }
 .lot.needed { border-color: var(--gold); box-shadow: 0 0 12px rgba(242, 193, 78, 0.35); }
-.lot-head { display: flex; gap: 8px; align-items: center; cursor: text; }
+.lot-head { display: flex; gap: 8px; align-items: center; }
+.lot.pickable { cursor: pointer; position: relative; transition: transform 0.12s, border-color 0.12s, background 0.12s; }
+.lot.pickable:hover:not(.locked) { transform: translateY(-2px); background: rgba(255, 255, 255, 0.08); }
+.lot.pickable:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.lot.selected { border: 2px solid var(--gold-strong); background: rgba(232, 195, 114, 0.22); box-shadow: 0 0 18px rgba(242, 193, 78, 0.55); }
+.lot.locked { cursor: default; }
+.lot.locked:not(.selected) { opacity: 0.55; }
+.lot .lot-icon { width: 64px; height: 64px; }
+.pick-mark { align-self: flex-start; font-size: 13px; font-weight: bold; color: #1a1008; background: var(--gold-strong); border-radius: 999px; padding: 1px 10px; }
+.pick-mark .ui-icon { width: 16px; height: 16px; vertical-align: -3px; }
+.bid-goal { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 4px 0 8px; font-size: 15px; }
+.bid-goal b { color: var(--gold); }
+.bid-goal span { color: var(--muted); }
+.bid-goal .ui-icon { width: 18px; height: 18px; vertical-align: -3px; }
+.bid-on { display: flex; align-items: center; gap: 4px; font-weight: bold; }
+.bid-on .icon { width: 34px; height: 34px; }
+.mini-veil { display: inline-flex; width: 30px; height: 30px; align-items: center; justify-content: center; background: #3d2a52; border-radius: 6px; color: #d9b8ee; }
+.bid-foot .stepper { width: 170px; }
+.pick-hint { color: var(--gold); font-weight: bold; }
+.pass { background: #3a3040; }
+.bid-rule { margin: 6px 0 0; font-size: 12px; color: var(--muted); text-align: right; }
 .lot-icon { width: 48px; height: 48px; object-fit: contain; flex-shrink: 0; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.6)); }
 .lot-icon.veil { display: flex; align-items: center; justify-content: center; font-size: 26px; background: #3d2a52; border-radius: 8px; color: #d9b8ee; }
 .lot-name { display: flex; flex-direction: column; }
@@ -174,8 +194,20 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 /* 公開 */
 .lot-results { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.lot-result { position: relative; display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 10px; border: 1px solid #4a3b2a; background: rgba(255, 255, 255, 0.04); font-size: 13px; }
-.lot-result > div { padding-right: 46px; display: flex; flex-direction: column; gap: 2px; }
+.lot-result { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid #4a3b2a; background: rgba(255, 255, 255, 0.04); font-size: 13px; }
+.lot-result-head { position: relative; display: flex; gap: 8px; align-items: center; }
+.lot-result-head > div { padding-right: 46px; display: flex; flex-direction: column; gap: 2px; }
+.lot-result.contested { box-shadow: 0 0 0 1px rgba(255, 140, 120, 0.5) inset; }
+.bidders { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.bidders li { display: flex; justify-content: space-between; align-items: center; padding: 2px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.25); }
+.bidders li.win { background: var(--gold); color: #1a1008; font-weight: bold; }
+.bidders li.lose { opacity: 0.75; text-decoration: line-through; text-decoration-color: rgba(255, 255, 255, 0.35); }
+.bidders li.me span { font-weight: bold; }
+.bidders li.none { color: var(--muted); justify-content: center; background: none; }
+.bidders .ui-icon { width: 16px; height: 16px; vertical-align: -3px; }
+.appraised-by { color: var(--muted); }
+.appraised-by .ui-icon { width: 14px; height: 14px; vertical-align: -2px; }
+.passers { margin: 0; font-size: 13px; color: var(--muted); }
 .lot-result.mine { border-color: var(--gold); background: rgba(232, 195, 114, 0.2); }
 .lot-result.passed .lot-icon { opacity: 0.5; filter: grayscale(0.6); }
 .stamp { position: absolute; right: 6px; top: 50%; margin-top: -24px; width: 48px; height: 48px; object-fit: contain; transform: rotate(-8deg); z-index: 1; }

@@ -65,15 +65,21 @@ describe("落札の決まり方", () => {
 });
 
 describe("入札の確認", () => {
-  it("持っている金貨を超える入札は受け付けない", () => {
-    expect(validateBid([5, 5, 6], 3, 15)).toMatch(/超えています/);
-    expect(validateBid([5, 5, 5], 3, 15)).toBeNull();
+  it("札は1品に1枚以上、持っている金貨まで", () => {
+    expect(validateBid(0, 16, 3, 15)).toMatch(/超えています/);
+    expect(validateBid(2, 15, 3, 15)).toBeNull();
+    expect(validateBid(1, 0, 3, 15)).toMatch(/1枚以上/);
   });
-  it("形が違う・負の数・小数は受け付けない", () => {
-    expect(validateBid([1, 2], 3, 15)).not.toBeNull();
-    expect(validateBid([-1, 0, 0], 3, 15)).not.toBeNull();
-    expect(validateBid([1.5, 0, 0], 3, 15)).not.toBeNull();
-    expect(validateBid("x", 3, 15)).not.toBeNull();
+  it("見送り(品を選ばない)はいつでもよい", () => {
+    expect(validateBid(null, 0, 3, 0)).toBeNull();
+  });
+  it("品の位置が違う・負の数・小数・形が違うものは受け付けない", () => {
+    expect(validateBid(3, 1, 3, 15)).not.toBeNull();
+    expect(validateBid(-1, 1, 3, 15)).not.toBeNull();
+    expect(validateBid(0, 1.5, 3, 15)).not.toBeNull();
+    expect(validateBid(0, -2, 3, 15)).not.toBeNull();
+    expect(validateBid("x", 1, 3, 15)).not.toBeNull();
+    expect(validateBid([1, 0, 0], 1, 3, 15)).not.toBeNull();
   });
 });
 
@@ -136,10 +142,10 @@ describe("1試合の進行", () => {
     const ph = g.phase();
     expect(ph.kind).toBe("bidding");
     if (ph.kind !== "bidding") return;
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [5, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 5 });
     expect(g.last(g.ids[0], "room")!.sealedIds).toEqual([g.ids[0]]);
-    g.send(g.ids[1], { t: "bid", round: 1, amounts: [3, 4, 0] });
-    g.send(g.ids[2], { t: "bid", round: 1, amounts: [0, 4, 1] });
+    g.send(g.ids[1], { t: "bid", round: 1, lot: 0, amount: 3 }); // 1品目で競り負ける(払わない)
+    g.send(g.ids[2], { t: "bid", round: 1, lot: 2, amount: 1 }); // 3品目は1人だけなので言い値で買える
     const rv = g.phase();
     expect(rv.kind).toBe("reveal");
     if (rv.kind !== "reveal") return;
@@ -148,25 +154,45 @@ describe("1試合の進行", () => {
     expect(players.map((p) => p.coins)).toEqual([15 - 5 + 2, 15 + 2, 15 - 1 + 2]);
     expect(players[0].items).toEqual([ph.lots[0]]);
     expect(players[1].items).toEqual([]);
+    // 公開の入札額は、選んだ品だけに額が入る
+    expect(rv.result.bids[g.ids[1]]).toEqual([3, 0, 0]);
   });
 
-  it("封は一度だけ。金貨を超える入札は断られて、封をしていない扱いのまま", () => {
+  it("同じ品で最高額が同額なら流れて、誰も払わない", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    g.advance(DEFAULT_RULES.introMs);
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 1, amount: 4 });
+    g.send(g.ids[1], { t: "bid", round: 1, lot: 1, amount: 4 });
+    g.send(g.ids[2], { t: "bid", round: 1, lot: null, amount: 0 });
+    const rv = g.phase();
+    if (rv.kind !== "reveal") throw new Error(rv.kind);
+    expect(rv.result.winners).toEqual([null, null, null]);
+    expect(rv.result.tied).toEqual([false, true, false]);
+    expect(g.last(g.ids[0], "room")!.players.map((p) => p.coins)).toEqual([17, 17, 17]);
+  });
+
+  it("封は一度だけ。金貨を超える・0枚・品の位置が違う入札は断られて、封をしていない扱いのまま", () => {
     const g = setup(2);
     g.send(g.ids[0], { t: "start" });
     g.advance(DEFAULT_RULES.introMs);
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [20, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 20 });
+    expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 0 });
+    expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false, message: "金貨は1枚以上にしてください" });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 3, amount: 1 });
     expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false });
     expect(g.last(g.ids[0], "room")!.sealedIds).toEqual([]);
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [1, 0, 0] });
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [2, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 1 });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 1, amount: 2 });
     expect(g.last(g.ids[0], "bidResult")).toMatchObject({ ok: false, message: "もう封をしています" });
   });
 
-  it("時間切れで封をしていない人は全部0枚。2人のときは番頭も入札する", () => {
+  it("時間切れで封をしていない人は見送り。2人のときは番頭もどれか1品に入札する", () => {
     const g = setup(2, 7);
     g.send(g.ids[0], { t: "start" });
     g.advance(DEFAULT_RULES.introMs);
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [1, 1, 1] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 1 });
     g.advance(DEFAULT_RULES.biddingMs);
     const rv = g.phase();
     expect(rv.kind).toBe("reveal");
@@ -174,7 +200,9 @@ describe("1試合の進行", () => {
     expect(rv.result.bids[g.ids[1]]).toEqual([0, 0, 0]);
     const banto = rv.result.bids[BANTO_ID];
     expect(banto).toHaveLength(3);
-    expect(banto.every((b) => b >= 0 && b <= DEFAULT_RULES.bantoMaxBid)).toBe(true);
+    const placed = banto.filter((b) => b > 0);
+    expect(placed).toHaveLength(1);
+    expect(placed[0]).toBeLessThanOrEqual(DEFAULT_RULES.bantoMaxBid);
   });
 
   it("3人以上では番頭は入札しない", () => {
@@ -192,7 +220,7 @@ describe("1試合の進行", () => {
     for (const id of g.ids) g.send(id, { t: "ready" });
     for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
       expect(g.phase()).toMatchObject({ kind: "bidding", round: r });
-      for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [1, 0, 0] });
+      for (const id of g.ids) g.send(id, { t: "bid", round: r, lot: 0, amount: 1 });
       for (const id of g.ids) g.send(id, { t: "ready" });
     }
     expect(g.phase().kind).toBe("finale");
@@ -209,8 +237,8 @@ describe("1試合の進行", () => {
     g.send(g.ids[0], { t: "start" });
     g.advance(DEFAULT_RULES.introMs);
     g.game.leave(g.ids[2]);
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [0, 0, 0] });
-    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: null, amount: 0 });
+    g.send(g.ids[1], { t: "bid", round: 1, lot: null, amount: 0 });
     expect(g.phase().kind).toBe("reveal");
     expect(g.game.join("新顔")).toEqual({ error: "この部屋はもう始まっています" });
     g.inbox.set(g.ids[2], []);
@@ -238,11 +266,11 @@ describe("趣向の進行", () => {
         const total = Object.values(room.deckLeft).reduce((s, n) => s + n, 0);
         // 全員0枚なので目玉のおまけは出ない。山の残り = 30 - これまでの出品 - 見えている2品(覆いの品はまだ山に数える)
         expect(total).toBe(30 - 3 * (r - 1) - 2);
-        for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+        for (const id of g.ids) g.send(id, { t: "bid", round: r, lot: null, amount: 0 });
         const rv = g.phase();
         if (rv.kind !== "reveal") throw new Error(rv.kind);
         expect(rv.lots[2]).not.toBeNull();
-      } else for (const id of g.ids) g.send(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+      } else for (const id of g.ids) g.send(id, { t: "bid", round: r, lot: null, amount: 0 });
       for (const id of g.ids) g.send(id, { t: "ready" });
     }
     expect(seen).toBe(true);
@@ -256,7 +284,7 @@ describe("趣向の進行", () => {
       for (const id of ids) game.handle(id, { t: "ready" });
       const ph = f.last(ids[0], "room")!.phase;
       expect(ph).toMatchObject({ kind: "bidding", twist: "quiet" });
-      for (const id of ids) game.handle(id, { t: "bid", round: r, amounts: [0, 0, 0] });
+      for (const id of ids) game.handle(id, { t: "bid", round: r, lot: null, amount: 0 });
     }
   });
 });
@@ -299,7 +327,7 @@ describe("贋作と鑑定", () => {
     g.send(a, { t: "appraise", round: 1, lot: 1 });
     g.send(a, { t: "appraise", round: 1, lot: 2 });
     expect(g.last(a, "secret")!.appraisalsLeft).toBe(0);
-    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[1], { t: "bid", round: 1, lot: null, amount: 0 });
     g.send(g.ids[1], { t: "appraise", round: 1, lot: 0 });
     expect(g.last(g.ids[1], "bidResult")).toMatchObject({ ok: false, message: "封をしたあとは鑑定できません" });
   });
@@ -307,9 +335,9 @@ describe("贋作と鑑定", () => {
   it("公開の表には誰がどの品を鑑定したかだけが載り、落札者には手に入れた品の真贋が届く", () => {
     const g = toBidding();
     g.send(g.ids[0], { t: "appraise", round: 1, lot: 2 });
-    g.send(g.ids[0], { t: "bid", round: 1, amounts: [3, 0, 0] });
-    g.send(g.ids[1], { t: "bid", round: 1, amounts: [0, 0, 0] });
-    g.send(g.ids[2], { t: "bid", round: 1, amounts: [0, 0, 0] });
+    g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 3 });
+    g.send(g.ids[1], { t: "bid", round: 1, lot: null, amount: 0 });
+    g.send(g.ids[2], { t: "bid", round: 1, lot: null, amount: 0 });
     const rv = g.phase();
     if (rv.kind !== "reveal") throw new Error(rv.kind);
     expect(rv.result.appraisedBy).toEqual({ [g.ids[0]]: [2], [g.ids[1]]: [], [g.ids[2]]: [] });
@@ -321,11 +349,11 @@ describe("贋作と鑑定", () => {
   });
 
   it("贋作は得点にならず、結末で全員に公開される", () => {
-    // 全員が毎ラウンド1品目に入札して(同額にならないよう P1 だけ)品を集め、結末の贋作の数を確かめる
+    // 毎ラウンド P1 だけが1品目に入札して品を集め、結末の贋作の数を確かめる
     const g = toBidding(2, 4);
     for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
-      g.send(g.ids[0], { t: "bid", round: r, amounts: [1, 1, 1] });
-      g.send(g.ids[1], { t: "bid", round: r, amounts: [0, 0, 0] });
+      g.send(g.ids[0], { t: "bid", round: r, lot: 0, amount: 1 });
+      g.send(g.ids[1], { t: "bid", round: r, lot: null, amount: 0 });
       for (const id of g.ids) g.send(id, { t: "ready" });
     }
     const fin = g.last(g.ids[1], "finale")!.result;

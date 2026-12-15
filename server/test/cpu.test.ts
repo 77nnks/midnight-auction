@@ -39,30 +39,50 @@ describe("CPU の品の値打ち", () => {
 
 describe("CPU の入札", () => {
   const levels: CpuLevel[] = ["novice", "dealer", "expert"];
-  it("どの強さでも、合計は持っている金貨以内で、0以上の整数", () => {
+  it("どの強さでも、札は1品だけで、1枚以上・持っている金貨以内(または見送り)", () => {
     const rng = seededRng(11);
     for (const level of levels)
       for (let coins = 0; coins <= 30; coins += 3)
         for (let round = 1; round <= 8; round++) {
           const b = decideBid(view({ me: player("me", coins), round }), level, rng);
-          expect(b).toHaveLength(3);
-          expect(b.every((x) => Number.isInteger(x) && x >= 0)).toBe(true);
-          expect(b.reduce((s, x) => s + x, 0)).toBeLessThanOrEqual(coins);
+          if (b.lot === null) continue;
+          expect([0, 1, 2]).toContain(b.lot);
+          expect(Number.isInteger(b.amount)).toBe(true);
+          expect(b.amount).toBeGreaterThanOrEqual(1);
+          expect(b.amount).toBeLessThanOrEqual(coins);
         }
+  });
+  it("金貨が無ければ見送る", () => {
+    for (const level of levels) expect(decideBid(view({ me: player("me", 0) }), level, seededRng(1)).lot).toBeNull();
   });
   it("見習いは注文書に要らない品には入札しない", () => {
     const rng = seededRng(2);
-    for (let i = 0; i < 20; i++) expect(decideBid(view(), "novice", rng)[1]).toBe(0);
+    for (let i = 0; i < 20; i++) expect(decideBid(view(), "novice", rng).lot).not.toBe(1);
+    for (let i = 0; i < 20; i++) expect(decideBid(view({ lots: ["mask", "mask", "perfume"] }), "novice", rng).lot).toBeNull();
   });
-  it("目利きは、相手が集めている品に古物商より高く入札しやすい", () => {
-    const v = view({ others: [player("a", 15, ["portrait", "portrait"])] });
+  it("注文書に要る品があれば、たいていそれを選ぶ", () => {
+    let picked = 0;
+    for (let s = 0; s < 30; s++) if (decideBid(view(), "dealer", seededRng(s)).lot !== 1) picked++;
+    expect(picked).toBeGreaterThanOrEqual(27);
+  });
+  it("目利きは、相手が集めている品に入るときは古物商より高く出す", () => {
+    const v = view({ lots: ["mask", "mask", "portrait"], others: [player("a", 15, ["portrait", "portrait"])] });
     let expert = 0;
     let dealer = 0;
     for (let s = 0; s < 50; s++) {
-      expert += decideBid(v, "expert", seededRng(s))[2];
-      dealer += decideBid(v, "dealer", seededRng(s))[2];
+      const e = decideBid(v, "expert", seededRng(s));
+      const d = decideBid(v, "dealer", seededRng(s));
+      if (e.lot === 2) expert += e.amount;
+      if (d.lot === 2) dealer += d.amount;
     }
     expect(expert).toBeGreaterThan(dealer);
+  });
+  it("目利きは、値打ちが近ければ相手とかぶらない品に回る", () => {
+    // 時計(時計職人)と肖像画(収集家)はどちらも要る。相手は肖像画を集めている
+    const v = view({ others: [player("a", 15, ["portrait", "portrait"])] });
+    let avoid = 0;
+    for (let s = 0; s < 40; s++) if (decideBid(v, "expert", seededRng(s)).lot === 0) avoid++;
+    expect(avoid).toBeGreaterThan(20);
   });
 });
 
@@ -104,7 +124,7 @@ describe("1人モードの通し", () => {
       const ph = lastRoom()?.phase;
       if (!ph || ph.kind === "finale") break;
       if (ph.kind === "intro" || ph.kind === "reveal") solo.send({ t: "ready" });
-      if (ph.kind === "bidding" && !lastRoom().sealedIds.includes(solo.humanId)) solo.send({ t: "bid", round: ph.round, amounts: [0, 0, 0] });
+      if (ph.kind === "bidding" && !lastRoom().sealedIds.includes(solo.humanId)) solo.send({ t: "bid", round: ph.round, lot: null, amount: 0 });
     }
     solo.stop();
     return human;
@@ -141,8 +161,8 @@ describe("CPU と鑑定", () => {
   it("鑑定で贋作とわかった品には入札しない", () => {
     for (let seed = 1; seed <= 20; seed++) {
       for (const level of ["novice", "dealer", "expert"] as CpuLevel[]) {
-        const bids = decideBid(view({ appraised: [{ lot: 2, fake: true }] }), level, seededRng(seed));
-        expect(bids[2]).toBe(0);
+        const bid = decideBid(view({ appraised: [{ lot: 2, fake: true }] }), level, seededRng(seed));
+        expect(bid.lot).not.toBe(2);
       }
     }
   });

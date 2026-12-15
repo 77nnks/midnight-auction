@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 5;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -67,7 +67,10 @@ export interface PlayerInfo {
 
 /** 1ラウンドの公開結果 */
 export interface RevealResult {
-  /** 入札した人(番頭を含む)ごとの、3品への入札額 */
+  /**
+   * 入札した人(番頭を含む)ごとの、品ごとの入札額。1人が札を出せるのは1品だけなので、
+   * 0 でないのは多くても1つ(全部0は見送り)
+   */
   bids: Record<string, number[]>;
   /** 品ごとの落札者。null は流れた(同額、または全員0枚) */
   winners: (string | null)[];
@@ -133,7 +136,8 @@ export type ServerMsg =
 export type ClientMsg =
   | { t: "hello"; name: string; playerId?: string; protocol?: number }
   | { t: "start" } // 部屋主が始める(待合室のみ)
-  | { t: "bid"; round: number; amounts: number[] } // 3品への入札額。送ったら封(変更できない)
+  /** 3品から1品(lot)を選び、金貨 amount 枚(1枚以上)の札を伏せる。lot が null なら見送り。送ったら封(変更できない) */
+  | { t: "bid"; round: number; lot: number | null; amount: number }
   | { t: "appraise"; round: number; lot: number } // 入札中に品を1つ鑑定する(1試合3回まで。封をする前だけ)
   | { t: "ready" } // 開幕・公開の画面で「次へ進んでよい」
   | { t: "rematch" }; // 結末から待合室に戻る(部屋主のみ)

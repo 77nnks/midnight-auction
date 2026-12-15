@@ -8,15 +8,10 @@ const count = Number(process.argv[3] ?? 3);
 const { protocol } = await (await fetch(`${base}/health`)).json();
 assert.equal(typeof protocol, "number", "/health が通信の版を返していません");
 
-/** 持っている金貨の範囲で、ランダムに3品へ割り振る */
+/** ランダムに1品を選び、持っている金貨の範囲で札を出す(金貨が無い・ときどきは見送り) */
 function randomBid(coins, lots) {
-  const amounts = lots.map(() => 0);
-  let left = Math.floor(Math.random() * (coins + 1));
-  while (left > 0) {
-    amounts[Math.floor(Math.random() * lots.length)]++;
-    left--;
-  }
-  return amounts;
+  if (coins < 1 || Math.random() < 0.15) return { lot: null, amount: 0 };
+  return { lot: Math.floor(Math.random() * lots.length), amount: 1 + Math.floor(Math.random() * coins) };
 }
 
 function bot(name, code) {
@@ -48,7 +43,7 @@ function bot(name, code) {
           // 第1ラウンドは1品目を鑑定してから入札する(結果は本人にだけ届く)
           if (ph.round === 1) ws.send(JSON.stringify({ t: "appraise", round: 1, lot: 0 }));
           const me = m.players.find((x) => x.id === p.id);
-          ws.send(JSON.stringify({ t: "bid", round: ph.round, amounts: randomBid(me.coins, ph.lots) }));
+          ws.send(JSON.stringify({ t: "bid", round: ph.round, ...randomBid(me.coins, ph.lots) }));
         }
       }
       if (m.t === "finale") p.finish(m.result);
