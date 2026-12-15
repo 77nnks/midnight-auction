@@ -86,37 +86,49 @@ function rivalsCollect(others: PlayerInfo[]): Set<ItemKind | null> {
   return s;
 }
 
-/** 3品への入札額を決める。合計は必ず持っている金貨以内 */
-export function decideBid(v: BidView, level: CpuLevel, rng: Rng): number[] {
-  // 鑑定していない品は贋作かもしれない(山の1/5ほど)ので、見習い以外は少し割り引く(余り物の1点はそのまま)
-  const values = itemValues(v).map((val, i) =>
-    level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i) ? Math.max(1, val * 0.85) : val,
-  );
-  const roundsLeft = v.totalRounds - v.round + 1;
-  const rivals = rivalsCollect(v.others);
-  let bids = values.map((val, i) => {
-    let b: number;
-    if (val === 0) return 0;
-    if (level === "novice") {
-      // 注文書に要る品だけ。額はおおまかで、ばらつきが大きい。趣向はあまり気にしない
-      if (val <= 1) return 0;
-      b = val * (0.5 + rng());
-    } else {
-      // 目玉の一品は2点もらえる見込みで高めに見る
-      if (v.twist === "centerpiece" && i === CENTERPIECE_LOT) val *= 1.6;
-      b = val * (0.9 + rng() * 0.3);
-      if (val <= 1) b = rng() < 0.3 ? 1 : 0; // 余り物は安く拾うことがある
-      if (level === "expert" && rivals.has(v.lots[i])) b += val > 1 ? 2 : 1 + rng() * 2; // 相手の本命に競りかける
-    }
-    return Math.max(0, Math.round(b));
-  });
-  // 使ってよい額: 残りラウンドに配分する(最後のほうほど使い切る)。見習いは配分を考えない
-  const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
-  const sum = bids.reduce((s, b) => s + b, 0);
-  if (sum > budget) bids = bids.map((b) => Math.floor((b * budget) / sum));
-  return bids;
+/** CPU の札: 1品(lot)に amount 枚。lot が null なら見送り */
+export interface CpuBid {
+  lot: number | null;
+  amount: number;
 }
 
+/**
+ * 3品から1品を選んで札を決める。金額は必ず持っている金貨以内。
+ * 見習いは注文書に要る品へ素直に(要る品が無ければ見送り)、古物商は値打ちと出費の釣り合いで、
+ * 目利きはさらに「相手とかぶりそうな品」を読んで上乗せしたり、かぶらない品に回ったりする。
+ */
+export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
+  // 鑑定していない品は贋作かもしれない(山の1/5ほど)ので、見習い以外は少し割り引く(余り物の1点はそのまま)
+  const values = itemValues(v).map((val, i) => {
+    if (level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i)) val = Math.max(1, val * 0.85);
+    if (level !== "novice" && v.twist === "centerpiece" && i === CENTERPIECE_LOT && val > 0) val *= 1.6; // 2点もらえる
+    return val;
+  });
+  const roundsLeft = v.totalRounds - v.round + 1;
+  // 使ってよい額: 残りラウンドに配分する(最後のほうほど使い切る)。見習いは配分を考えない
+  const budget = level === "novice" ? v.me.coins : Math.min(v.me.coins, Math.ceil((v.me.coins * 2) / Math.max(1, roundsLeft)) + 2);
+  if (budget <= 0) return { lot: null, amount: 0 };
+  const rivals = rivalsCollect(v.others);
+
+  // 品ごとに「出す額」と「この品を選ぶ良さ」を見積もる
+  const plans = values.map((val, i) => {
+    if (val <= 0) return { i, amount: 0, score: -Infinity };
+    let amount: number;
+    if (level === "novice") amount = val > 1 ? val * (0.5 + rng()) : 1;
+    else amount = val > 1 ? val * (0.6 + rng() * 0.3) : 1;
+    const contested = rivals.has(v.lots[i]);
+    if (level === "expert" && contested) amount += 1 + Math.floor(rng() * 2); // 相手の本命に競りかける
+    amount = Math.max(1, Math.min(budget, Math.round(amount)));
+    // 良さ = 値打ち − 払う額。目利きは、かぶりそうな品で負ける見込みを割り引く
+    let score = val - amount * (level === "novice" ? 0.2 : 0.5) + rng() * 0.8;
+    if (level === "expert" && contested) score -= 1.5;
+    return { i, amount, score };
+  });
+  const best = plans.reduce((a, b) => (b.score > a.score ? b : a));
+  // 注文書に要らない品しかないときは、ときどき安く拾うだけ。それ以外は見送る
+  if (best.score === -Infinity || (values[best.i] <= 1 && (level === "novice" || rng() > 0.4))) return { lot: null, amount: 0 };
+  return { lot: best.i, amount: best.amount };
+}
 
 /**
  * 鑑定する品を選ぶ。見習いは鑑定しない。値打ちの高い見えている品で、使い切らないよう残りラウンドに配分する。
@@ -167,7 +179,7 @@ export class CpuAgent {
       // 考えているふりの間(締切より十分短く)。鑑定の結果が届いてから決める
       this.schedule(2500 + this.rng() * 4500, () => {
         const v = this.view();
-        if (v && v.round === ph.round) this.act({ t: "bid", round: ph.round, amounts: decideBid(v, this.level, this.rng) });
+        if (v && v.round === ph.round) this.act({ t: "bid", round: ph.round, ...decideBid(v, this.level, this.rng) });
       });
     }
   }

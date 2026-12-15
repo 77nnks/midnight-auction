@@ -37,25 +37,29 @@ export async function run() {
       }
       if (r === 1) {
         // 持っている金貨を超える入札は断られる
-        await A.fill(".bid-input >> nth=0", "99");
+        await A.click(`.lot.pickable[data-i="0"] .lot-head`);
+        await A.fill(".bid-input", "99");
         await A.click(".bidding .seal");
         await A.waitForSelector(".bidding .error");
         check(true, "金貨を超える入札は断られる");
-        // 品名をクリックしても鑑定は使われない(入札欄に移るだけ)
+        // 品をクリックしても鑑定は使われない(選ぶだけ)
         await B.click(".lot >> nth=2", { position: { x: 4, y: 4 } });
-        check((await B.textContent(".appraisals-left")).includes("あと3回"), "品名のクリックでは鑑定が減らない");
+        check((await B.$(`.lot.selected[data-i="2"]`)) !== null, "品のクリックで品が選ばれる");
+        check((await B.textContent(".appraisals-left")).includes("あと3回"), "品のクリックでは鑑定が減らない");
         // 1品目を鑑定すると、結果が自分にだけ出て回数が減る
         await A.click(".appraise >> nth=0");
         await A.waitForSelector(".appraisal-result");
         check((await A.textContent(".appraisals-left")).includes("あと2回"), "鑑定すると残りが2回になる");
         check((await B.$(".appraisal-result")) === null, "鑑定の結果はほかの人には出ない");
       }
-      await bidAndSeal(A, [1, 0, 0]);
-      await bidAndSeal(B, [0, 1, 0]);
+      // 第1ラウンドは同じ品に入って A が競り勝つ。以降は別々の品
+      await bidAndSeal(A, 0, r === 1 ? 3 : 1);
+      await bidAndSeal(B, r === 1 ? 0 : 1, r === 1 ? 2 : 1);
       await A.waitForSelector(".reveal");
       await B.waitForSelector(".reveal");
       if (r === 1) {
-        check((await B.$(".reveal .appraised-mark")) !== null, "公開の表に誰が鑑定したかが出る");
+        check((await B.$(".reveal .appraised-by")) !== null, "公開で誰が鑑定したかが出る");
+        check((await B.$(".reveal .bidders li.lose.me")) !== null, "競り負けた札が見える");
         await shot(A, "03-reveal");
       }
       await A.click(".ready-btn");

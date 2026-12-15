@@ -32,7 +32,9 @@ const state = {
   showHelp: false,
   phaseShownAt: 0, // 段階が変わった時刻(登場の動きは変わった直後の描画だけで出す)
   pages: {} as Record<string, number>, // ページ送りの画面ごとの今のページ
-  draft: [0, 0, 0] as number[], // 入札の入力中の値(ほかの人が封をして画面が描き直されても消えないように)
+  // 入札の入力中の値(ほかの人が封をして画面が描き直されても消えないように)。pick は選んだ品の位置
+  pick: null as number | null,
+  amount: 1,
 };
 
 const app = document.getElementById("app")!;
@@ -334,8 +336,8 @@ function pager(key: string, pages: { label: string; body: string }[]): string {
 function stepsHtml(): string {
   return `<ol class="steps">
     <li><img src="/art/step-orders.jpg" alt=""><b>① 注文書の品を集める</b></li>
-    <li><img src="/art/step-bid.jpg" alt=""><b>② 金貨を伏せて入札</b></li>
-    <li><img src="/art/step-reveal.jpg" alt=""><b>③ 一斉公開、最高額が落札</b></li>
+    <li><img src="/art/step-bid.jpg" alt=""><b>② 3品から1つ選び、金貨を伏せる</b></li>
+    <li><img src="/art/step-reveal.jpg" alt=""><b>③ 一斉公開。かぶったら高いほうが落札</b></li>
   </ol>`;
 }
 
@@ -344,7 +346,7 @@ function rulePages(): { label: string; body: string }[] {
     (k) => `<figure class="rule-card"><img src="${HOWTO[k].img}" alt=""><figcaption><b>${HOWTO[k].title}</b><span>${HOWTO[k].goal}</span></figcaption></figure>`,
   );
   return [
-    { label: "流れ", body: `${stepsHtml()}<p class="page-note">全8回 ・ 毎回 ${uiIcon("coin")}+2枚 ・ 同額は流れて誰も払わない</p>` },
+    { label: "流れ", body: `${stepsHtml()}<p class="page-note">負けたら払わない ・ 1人だけなら言い値で買える ・ 同額は流れる ・ 全8回、毎回 ${uiIcon("coin")}+2枚</p>` },
     {
       label: "得点",
       body: `<div class="score-rule">
@@ -402,30 +404,46 @@ function renderRoom() {
     const sealed = room.sealedIds.includes(state.playerId ?? "");
     const needed = stillNeeded();
     const waiting = room.players.filter((p) => !room.sealedIds.includes(p.id)).length;
+    const coins = me?.coins ?? 0;
+    const pick = state.pick;
+    const pickKind = pick === null ? undefined : ph.lots[pick];
+    state.amount = Math.max(1, Math.min(coins, state.amount));
     body = `<div class="panel bidding">
-      <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド 入札</h2><span class="timer big" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
+      <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド</h2><span class="timer big" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
       ${twistBanner(ph.twist)}
-      ${firstHowTo([ph.twist === "quiet" ? null : ph.twist, "appraise"])}
+      ${firstHowTo(["bid", ph.twist === "quiet" ? null : ph.twist, "appraise"])}
+      <p class="bid-goal"><b>① 欲しい品を1つ選ぶ</b><span>②</span><b>${uiIcon("coin")}金貨を決めて封</b></p>
       <div class="lots">${ph.lots
         .map(
-          (k, i) => `<div class="lot${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}">
-            <label class="lot-head" for="bid-${i}">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></label>
+          (k, i) => `<div class="lot pickable${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}${pick === i ? " selected" : ""}${sealed ? " locked" : ""}" data-i="${i}" role="button" tabindex="0" aria-pressed="${pick === i}">
+            <div class="lot-head">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></div>
             <div class="badges">${k && needed.has(k) ? `<em class="need-badge">注文書に必要</em>` : ""}${lotNote(ph.twist, i)}</div>
             ${appraiseControl(k, i, sealed)}
-            <div class="stepper"><button class="step minus" type="button" data-i="${i}" data-d="-1"${sealed ? " disabled" : ""}>−</button><input class="bid-input" id="bid-${i}" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}><button class="step plus" type="button" data-i="${i}" data-d="1"${sealed ? " disabled" : ""}>＋</button></div>
+            ${pick === i ? `<span class="pick-mark">${sealed ? `${uiIcon("seal")}${state.amount}枚で封` : "✔ これにする"}</span>` : ""}
           </div>`,
         )
         .join("")}</div>
       <div class="bid-foot">
         <span class="appraisals-left" title="品を選んで鑑定すると、真作か贋作かが自分にだけわかります">${uiIcon("loupe")}鑑定 あと${state.secret?.appraisalsLeft ?? 0}回</span>
-        ${sealed ? `<p class="sealed">${uiIcon("seal")}封をしました。あと${waiting}人を待っています。</p>` : `<span class="sum"></span><button class="seal primary">封をする</button>`}
+        ${
+          sealed
+            ? `<p class="sealed">${uiIcon("seal")}${pick === null ? "見送りました" : "封をしました"}。あと${waiting}人を待っています。</p>`
+            : pick === null
+              ? `<span class="pick-hint">↑ 品をクリックして選ぶ</span><button class="pass" type="button">今回は見送る</button>`
+              : `<span class="bid-on">${pickKind ? icon(pickKind) : `<span class="mini-veil">？</span>`}に</span>
+                 <div class="stepper"><button class="step minus" type="button" data-d="-1">−</button><input class="bid-input" type="number" min="1" max="${coins}" value="${state.amount}"><button class="step plus" type="button" data-d="1">＋</button></div>
+                 <span class="sum">枚 <small>(持ち ${coins}枚)</small></span>
+                 <button class="seal primary">封をする</button>`
+        }
       </div>
+      ${sealed ? "" : `<p class="bid-rule">かぶった品は高いほうが落札。負けたら払わない。1人だけなら言い値で買える</p>`}
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
     </div>`;
   } else if (ph.kind === "reveal") {
     const r = ph.result;
     const bidders = Object.keys(r.bids);
     const mine = state.playerId ?? "";
+    const passedIds = bidders.filter((id) => r.bids[id].every((a) => a === 0));
     const gained = r.gained[mine] ?? [];
     // 自分の落札品は持ち物の末尾に足されている。真贋は本人にだけ届く
     const myItems = me?.items ?? [];
@@ -444,24 +462,28 @@ function renderRoom() {
         .map((k, i) => {
           const w = r.winners[i];
           const cls = w === mine ? "mine" : w ? "sold" : "passed";
-          return `<div class="lot-result ${cls}">${icon(k, "lot-icon")}<img class="stamp" src="/art/${w ? "sold" : "passed"}.png" alt="">
-            <div><b>${ITEM_LABEL[k]}</b>${lotNote(ph.twist, i)}<span>${w ? `${w === mine ? "あなた" : esc(nameOf(w))} ${uiIcon("coin")}${r.bids[w][i]}` : r.tied[i] ? "同額で流れた" : "入札なし"}</span></div></div>`;
+          // この品に札を出した人(高い順)。かぶった品だけが競りになったことが見てわかるように並べる
+          const onLot = bidders.filter((id) => r.bids[id][i] > 0).sort((a, b) => r.bids[b][i] - r.bids[a][i]);
+          const whoAppraised = bidders.filter((id) => r.appraisedBy[id]?.includes(i));
+          return `<div class="lot-result ${cls}${onLot.length > 1 ? " contested" : ""}">
+            <div class="lot-result-head">${icon(k, "lot-icon")}<img class="stamp" src="/art/${w ? "sold" : "passed"}.png" alt="">
+              <div><b>${ITEM_LABEL[k]}</b>${lotNote(ph.twist, i)}<span>${w ? `${w === mine ? "あなた" : esc(nameOf(w))}が落札` : r.tied[i] ? "同額で流れた" : "札なし"}</span></div></div>
+            <ul class="bidders">${
+              onLot.length
+                ? onLot
+                    .map(
+                      (id) =>
+                        `<li class="${id === w ? "win" : "lose"}${id === mine ? " me" : ""}"><span>${id === mine ? "あなた" : esc(nameOf(id))}</span><b>${uiIcon("coin")}${r.bids[id][i]}</b></li>`,
+                    )
+                    .join("")
+                : `<li class="none">だれも選ばなかった</li>`
+            }</ul>
+            ${whoAppraised.length ? `<small class="appraised-by">${uiIcon("loupe")}鑑定: ${whoAppraised.map((id) => (id === mine ? "あなた" : esc(nameOf(id)))).join("、")}</small>` : ""}
+          </div>`;
         })
         .join("")}</div>
-      <p class="my-result">${mySummary || "今回は何も落札しませんでした"}</p>
-      <details class="bid-table"><summary>全員の入札額を見る</summary>
-      <table><tr><th></th>${ph.lots.map((k) => `<th>${icon(k)}</th>`).join("")}</tr>
-      ${bidders
-        .map(
-          (id) =>
-            `<tr${id === mine ? ` class="me"` : ""}><td>${esc(nameOf(id))}</td>${r.bids[id]
-              .map(
-                (a, i) =>
-                  `<td class="${r.winners[i] === id ? "win" : ""}">${a}${r.appraisedBy[id]?.includes(i) ? `<span class="appraised-mark" title="この品を鑑定した">鑑</span>` : ""}</td>`,
-              )
-              .join("")}</tr>`,
-        )
-        .join("")}</table></details>
+      <p class="my-result">${mySummary || (passedIds.includes(mine) ? "今回は見送りました" : "今回は競り負けました(金貨は払いません)")}</p>
+      ${passedIds.length ? `<p class="passers">見送り: ${passedIds.map((id) => (id === mine ? "あなた" : esc(nameOf(id)))).join("、")}</p>` : ""}
       <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button></div>
     </div>`;
   } else if (ph.kind === "finale" && state.finale) {
@@ -513,43 +535,64 @@ function renderRoom() {
   ui.querySelector(".start")?.addEventListener("click", () => state.conn?.send({ t: "start" }));
   ui.querySelector(".ready-btn")?.addEventListener("click", () => state.conn?.send({ t: "ready" }));
   ui.querySelector(".rematch")?.addEventListener("click", () => state.conn?.send({ t: "rematch" }));
-  const inputs = [...ui.querySelectorAll<HTMLInputElement>(".bid-input")];
-  const sum = ui.querySelector(".sum");
-  const coins = me?.coins ?? 0;
-  const updateSum = () => {
-    if (!sum) return;
-    const total = inputs.reduce((s, x) => s + (Number(x.value) || 0), 0);
-    sum.innerHTML = total > coins ? `<span class="over">金貨が${total - coins}枚足りません(${total} / ${coins}枚)</span>` : `入札 ${total}枚 / 残り <b>${coins - total}</b>枚`;
+  bindBidding(room);
+}
+
+/** 入札の画面: 品を選ぶ、金貨の枚数、鑑定、封・見送り */
+function bindBidding(room: Room) {
+  const ph = room.phase;
+  if (ph.kind !== "bidding") return;
+  const coins = room.players.find((p) => p.id === state.playerId)?.coins ?? 0;
+  const sealed = room.sealedIds.includes(state.playerId ?? "");
+  const choose = (el: HTMLElement) => {
+    if (sealed) return;
+    const i = Number(el.dataset.i);
+    state.pick = state.pick === i ? null : i;
+    state.bidError = "";
+    render();
+    ui.querySelector<HTMLInputElement>(".bid-input")?.focus();
   };
-  inputs.forEach((x, i) =>
-    x.addEventListener("input", () => {
-      state.draft[i] = Math.max(0, Math.floor(Number(x.value) || 0));
-      updateSum();
-    }),
-  );
+  ui.querySelectorAll<HTMLElement>(".lot.pickable").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      if ((ev.target as HTMLElement).closest(".appraise")) return;
+      choose(el);
+    });
+    el.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        choose(el);
+      }
+    });
+  });
+  const input = ui.querySelector<HTMLInputElement>(".bid-input");
+  input?.addEventListener("input", () => {
+    state.amount = Math.max(0, Math.floor(Number(input.value) || 0));
+  });
   ui.querySelectorAll<HTMLButtonElement>(".step").forEach((b) =>
     b.addEventListener("click", () => {
-      const i = Number(b.dataset.i);
-      const x = inputs[i];
-      if (!x) return;
-      const v = Math.max(0, Math.min(coins, (Number(x.value) || 0) + Number(b.dataset.d)));
-      x.value = String(v);
-      state.draft[i] = v;
-      updateSum();
+      if (!input) return;
+      const v = Math.max(1, Math.min(coins, (Number(input.value) || 0) + Number(b.dataset.d)));
+      input.value = String(v);
+      state.amount = v;
     }),
   );
-  updateSum();
   ui.querySelectorAll<HTMLButtonElement>(".appraise").forEach((b) =>
     b.addEventListener("click", (ev) => {
       ev.preventDefault();
-      if (ph.kind !== "bidding") return;
+      ev.stopPropagation();
       b.disabled = true;
       state.conn?.send({ t: "appraise", round: ph.round, lot: Number(b.dataset.i) });
     }),
   );
   ui.querySelector(".seal")?.addEventListener("click", () => {
-    if (ph.kind !== "bidding") return;
-    state.conn?.send({ t: "bid", round: ph.round, amounts: inputs.map((x) => Math.max(0, Math.floor(Number(x.value) || 0))) });
+    if (state.pick === null) return;
+    const amount = Math.floor(Number(input?.value) || 0);
+    state.amount = amount;
+    state.conn?.send({ t: "bid", round: ph.round, lot: state.pick, amount });
+  });
+  ui.querySelector(".pass")?.addEventListener("click", () => {
+    state.pick = null;
+    state.conn?.send({ t: "bid", round: ph.round, lot: null, amount: 0 });
   });
 }
 
@@ -605,7 +648,8 @@ function syncStage(room: Room) {
   state.lastStageKey = key;
   state.phaseShownAt = Date.now();
   if (ph.kind === "bidding") {
-    state.draft = ph.lots.map(() => 0);
+    state.pick = null;
+    state.amount = 1;
     stage?.showLots(ph.lots);
   }
   else if (ph.kind === "reveal") stage?.showReveal(ph.lots, ph.result.winners.map((w) => w !== null && w !== BANTO_ID));

@@ -3,7 +3,7 @@
 // 絵は ChatGPT の画像生成で作ったもの(docs/CREDITS.md)。
 import type { TwistKind } from "../../shared/src/protocol";
 
-export type HowToKind = "appraise" | "tie" | "fake" | Exclude<TwistKind, "quiet">;
+export type HowToKind = "bid" | "appraise" | "tie" | "fake" | Exclude<TwistKind, "quiet">;
 
 export interface HowTo {
   title: string;
@@ -13,6 +13,12 @@ export interface HowTo {
 }
 
 export const HOWTO: Record<HowToKind, HowTo> = {
+  bid: {
+    title: "1品を選んで、金貨を伏せる",
+    img: "/art/step-bid.jpg",
+    goal: "3品から欲しい品を1つだけ選び、出す金貨を決めて封をします。",
+    tip: "かぶらなければ言い値で買える。人気の品は高く、穴場は安く。",
+  },
   appraise: {
     title: "贋作と鑑定",
     img: "/art/fake.png",
@@ -23,7 +29,7 @@ export const HOWTO: Record<HowToKind, HowTo> = {
     title: "同額は流れる",
     img: "/art/passed.png",
     goal: "最高額が同じだと、品は流れて誰も払いません。",
-    tip: "ライバルと同じ額になりそうなら、1枚上乗せ。",
+    tip: "同じ品を狙う人がいそうなら、1枚上乗せ。",
   },
   fake: {
     title: "贋作をつかんだ",
@@ -47,7 +53,7 @@ export const HOWTO: Record<HowToKind, HowTo> = {
     title: "後援者の祝儀",
     img: "/art/twist-patron.jpg",
     goal: "何も落札しなかった人は、金貨+3枚。",
-    tip: "今夜は見送って、次の夜に備えるのも手。",
+    tip: "「今回は見送る」で、次の夜に備えるのも手。",
   },
 };
 

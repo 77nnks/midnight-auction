@@ -78,13 +78,21 @@ export function resolveLots(bids: Record<string, number[]>, lotCount: number): R
   return settleRound({ twist: "quiet", lots, bids, playerIds: Object.keys(bids), drawExtra: () => null });
 }
 
-/** 入札が正しい形か。正しくなければ理由を返す */
-export function validateBid(amounts: unknown, lotCount: number, coins: number): string | null {
-  if (!Array.isArray(amounts) || amounts.length !== lotCount) return "入札の形が正しくありません";
-  if (!amounts.every((a) => Number.isInteger(a) && a >= 0)) return "入札は0枚以上の整数にしてください";
-  const sum = amounts.reduce((s: number, a: number) => s + a, 0);
-  if (sum > coins) return `持っている金貨(${coins}枚)を超えています`;
+/**
+ * 入札が正しい形か。正しくなければ理由を返す。
+ * 札を出せるのは1品だけ。lot が null なら見送り(amount は見ない)、品を選んだら1枚以上
+ */
+export function validateBid(lot: unknown, amount: unknown, lotCount: number, coins: number): string | null {
+  if (lot === null) return null;
+  if (!Number.isInteger(lot) || (lot as number) < 0 || (lot as number) >= lotCount) return "入札する品が正しくありません";
+  if (!Number.isInteger(amount) || (amount as number) < 1) return "金貨は1枚以上にしてください";
+  if ((amount as number) > coins) return `持っている金貨(${coins}枚)を超えています`;
   return null;
+}
+
+/** 1品への札を、品ごとの入札額の並びにする(見送りは全部0) */
+export function bidToAmounts(lot: number | null, amount: number, lotCount: number): number[] {
+  return Array.from({ length: lotCount }, (_, i) => (i === lot ? amount : 0));
 }
 
 export class Game {
@@ -153,7 +161,7 @@ export class Game {
         if (this.phase.kind === "lobby" && this.host()?.id === p.id && this.players.length >= MIN_PLAYERS) this.start();
         return;
       case "bid":
-        return this.onBid(p, msg.round, msg.amounts);
+        return this.onBid(p, msg.round, msg.lot, msg.amount);
       case "appraise":
         return this.onAppraise(p, msg.round, msg.lot);
       case "ready":
@@ -219,13 +227,13 @@ export class Game {
     );
   }
 
-  private onBid(p: Player, round: number, amounts: number[]) {
+  private onBid(p: Player, round: number, lot: number | null, amount: number) {
     const ph = this.phase;
     if (ph.kind !== "bidding" || ph.round !== round) return;
     if (this.bids.has(p.id)) return this.io.send(p.id, { t: "bidResult", ok: false, message: "もう封をしています" });
-    const err = validateBid(amounts, ph.lots.length, p.coins);
+    const err = validateBid(lot, amount, ph.lots.length, p.coins);
     if (err) return this.io.send(p.id, { t: "bidResult", ok: false, message: err });
-    this.bids.set(p.id, [...amounts]);
+    this.bids.set(p.id, bidToAmounts(lot, amount, ph.lots.length));
     this.io.send(p.id, { t: "bidResult", ok: true });
     this.broadcastRoom();
     this.maybeAdvanceEarly();
@@ -263,10 +271,12 @@ export class Game {
     const ph = this.phase;
     if (ph.kind !== "bidding") return;
     const bids: Record<string, number[]> = {};
-    // 封をしなかった人は全部0枚
+    // 封をしなかった人は見送り
     const lots = this.lots.map((piece) => piece.kind);
     for (const p of this.players) bids[p.id] = this.bids.get(p.id) ?? lots.map(() => 0);
-    if (this.players.length === 2) bids[BANTO_ID] = lots.map(() => randInt(this.io.rng, 0, this.rules.bantoMaxBid));
+    // 2人のときの番頭は、どれか1品に1〜上限枚の札を出す
+    if (this.players.length === 2)
+      bids[BANTO_ID] = bidToAmounts(randInt(this.io.rng, 0, lots.length - 1), randInt(this.io.rng, 1, this.rules.bantoMaxBid), lots.length);
     let extra: Piece | null = null;
     const result = settleRound({
       twist: ph.twist,
