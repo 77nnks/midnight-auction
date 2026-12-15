@@ -263,9 +263,9 @@ function renderRoom() {
       ${twistBanner(ph.twist)}
       <div class="lots">${ph.lots
         .map(
-          (k, i) => `<label class="lot${k ? "" : " veiled"}">${k ? `${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>` : `覆いの品<small>(中身は公開まで不明)</small>`}${lotNote(ph.twist, i)}
+          (k, i) => `<label class="lot${k ? "" : " veiled"}" for="bid-${i}">${k ? `${ITEM_LABEL[k]}<small>(山の残り ${room.deckLeft[k]})</small>` : `覆いの品<small>(中身は公開まで不明)</small>`}${lotNote(ph.twist, i)}
             ${appraiseControl(k, i, sealed)}
-            <input class="bid-input" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}></label>`,
+            <input class="bid-input" id="bid-${i}" type="number" min="0" max="${me?.coins ?? 0}" value="${state.draft[i] ?? 0}" data-i="${i}"${sealed ? " disabled" : ""}></label>`,
         )
         .join("")}</div>
       <p class="appraisals-left">鑑定 残り${state.secret?.appraisalsLeft ?? 0}回</p>
