@@ -77,5 +77,6 @@ export function settleRound(inp: SettleInput): RevealResult {
 
   if (twist === "patron") for (const id of playerIds) if (gained[id].length === 0) bonus[id] = PATRON_GIFT;
   const appraisedBy: Record<string, number[]> = Object.fromEntries(playerIds.map((id) => [id, [] as number[]]));
-  return { bids, winners, tied, paid, gained, shares, bonus, appraisedBy };
+  const refunds: Record<string, number> = Object.fromEntries(playerIds.map((id) => [id, 0]));
+  return { bids, winners, tied, paid, gained, shares, refunds, bonus, appraisedBy };
 }

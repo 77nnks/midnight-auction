@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BANTO_ID, GRAND_BONUS, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
+import { APPRAISER_EXTRA, BANTO_ID, GRAND_BONUS, WEALTHY_EXTRA, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
 import { DEFAULT_RULES, Game, pickHint, resolveLots, validateBid, type GameIO } from "../src/game/game";
 import { COMMISSION_PAIRS, ORDER_POOL, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
@@ -39,7 +39,8 @@ function fakeIO(seed = 1) {
 
 function setup(n: number, seed = 1) {
   const f = fakeIO(seed);
-  const game = new Game("ABCD", f.io);
+  // 特技は配らない(金貨・鑑定の回数を決まった数で確かめるため)。特技のテストは別に用意する
+  const game = new Game("ABCD", f.io, { ...DEFAULT_RULES, abilities: false });
   const ids = Array.from({ length: n }, (_, i) => game.join(`P${i + 1}`) as string);
   const send = (pid: string, msg: ClientMsg) => game.handle(pid, msg);
   const phase = (pid = ids[0]) => f.last(pid, "room")!.phase;
@@ -278,7 +279,7 @@ describe("趣向の進行", () => {
   });
   it("趣向を切ると毎回静かな夜になる", () => {
     const f = fakeIO(1);
-    const game = new Game("ABCD", f.io, { ...DEFAULT_RULES, twists: false });
+    const game = new Game("ABCD", f.io, { ...DEFAULT_RULES, twists: false, abilities: false });
     const ids = [game.join("A") as string, game.join("B") as string];
     game.handle(ids[0], { t: "start" });
     for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
@@ -367,6 +368,53 @@ describe("贋作と鑑定", () => {
   });
 });
 
+describe("古物商ごとの特技", () => {
+  function withAbilities(n: number, seed = 1) {
+    const f = fakeIO(seed);
+    const game = new Game("ABCD", f.io, DEFAULT_RULES);
+    const ids = Array.from({ length: n }, (_, i) => game.join(`P${i + 1}`) as string);
+    game.handle(ids[0], { t: "start" });
+    return { ...f, game, ids };
+  }
+  it("開幕で1人1つずつ重ならずに配られ、全員に公開される。資産家は金貨+4、鑑定士は鑑定+2", () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const g = withAbilities(4, seed);
+      const players = g.last(g.ids[3], "room")!.players;
+      expect(new Set(players.map((p) => p.ability)).size).toBe(4);
+      for (const p of players) {
+        expect(p.coins).toBe(DEFAULT_RULES.startCoins + (p.ability === "wealthy" ? WEALTHY_EXTRA : 0));
+        expect(g.last(p.id, "secret")!.appraisalsLeft).toBe(DEFAULT_RULES.appraisals + (p.ability === "appraiser" ? APPRAISER_EXTRA : 0));
+      }
+    }
+  });
+  it("値切り上手は2枚以上払って落札すると1枚戻る。収集家は余った品が2点", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const g = withAbilities(4, seed);
+      const players = g.last(g.ids[0], "room")!.players;
+      const haggler = players.find((p) => p.ability === "haggler")!.id;
+      for (const id of g.ids) g.game.handle(id, { t: "ready" });
+      g.game.handle(haggler, { t: "bid", round: 1, lot: 0, amount: 3 });
+      for (const id of g.ids) if (id !== haggler) g.game.handle(id, { t: "bid", round: 1, lot: null, amount: 0 });
+      const ph = g.last(g.ids[0], "room")!.phase;
+      if (ph.kind !== "reveal") throw new Error("公開のはず");
+      expect(ph.result.refunds[haggler]).toBe(1);
+      const start = players.find((p) => p.id === haggler)!.coins;
+      expect(g.last(g.ids[0], "room")!.players.find((p) => p.id === haggler)!.coins).toBe(start - 3 + 1 + DEFAULT_RULES.incomePerRound);
+      // 残りは全員見送りで結末へ。収集家の特技の点は余った品の数と同じ
+      for (const id of g.ids) g.game.handle(id, { t: "ready" });
+      for (let r = 2; r <= DEFAULT_RULES.rounds; r++) {
+        for (const id of g.ids) g.game.handle(id, { t: "bid", round: r, lot: null, amount: 0 });
+        for (const id of g.ids) g.game.handle(id, { t: "ready" });
+      }
+      for (const s of g.last(g.ids[0], "finale")!.result.scores) {
+        const ab = players.find((p) => p.id === s.playerId)!.ability;
+        expect(s.abilityPoints).toBe(ab === "collector" ? s.leftoverItems : 0);
+        expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints + s.abilityPoints);
+      }
+    }
+  });
+});
+
 describe("最後の大競り", () => {
   it("最終ラウンドは大競りで1品だけ。落札した人は結末で+5点(趣向を切ると無い)", () => {
     const g = setup(3);
@@ -387,7 +435,7 @@ describe("最後の大競り", () => {
     const of = (id: string) => scores.find((s) => s.playerId === id)!;
     expect(of(g.ids[1]).grandPoints).toBe(GRAND_BONUS);
     expect(of(g.ids[0]).grandPoints).toBe(0);
-    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints);
+    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints + s.abilityPoints);
   });
 });
 
@@ -455,7 +503,7 @@ describe("みんなの依頼書", () => {
     expect(pts(g.ids[0]).commissionPoints).toBeGreaterThanOrEqual(target.points);
     expect(pts(g.ids[1]).commissionPoints).toBeGreaterThanOrEqual(target.points);
     expect(pts(g.ids[2]).commissionPoints).toBe(0);
-    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints);
+    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints + s.abilityPoints);
     expect(COMMISSION_PAIRS.length).toBeGreaterThanOrEqual(4);
   });
 });

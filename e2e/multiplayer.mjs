@@ -46,14 +46,17 @@ export async function run() {
         await A.click(".bidding .seal");
         await A.waitForSelector(".bidding .error");
         check(true, "金貨を超える入札は断られる");
-        // 品をクリックしても鑑定は使われない(選ぶだけ)
+        // 品をクリックしても鑑定は使われない(選ぶだけ)。回数は特技(鑑定士)で変わるので、始めの数から比べる
+        const left = async (p) => Number((await p.textContent(".appraisals-left")).match(/あと(\d+)回/)[1]);
+        const a0 = await left(A);
+        const b0 = await left(B);
         await B.click(".lot >> nth=2", { position: { x: 4, y: 4 } });
         check((await B.$(`.lot.selected[data-i="2"]`)) !== null, "品のクリックで品が選ばれる");
-        check((await B.textContent(".appraisals-left")).includes("あと3回"), "品のクリックでは鑑定が減らない");
+        check((await left(B)) === b0, "品のクリックでは鑑定が減らない");
         // 1品目を鑑定すると、結果が自分にだけ出て回数が減る
         await A.click(".appraise >> nth=0");
         await A.waitForSelector(".appraisal-result");
-        check((await A.textContent(".appraisals-left")).includes("あと2回"), "鑑定すると残りが2回になる");
+        check((await left(A)) === a0 - 1, "鑑定すると残りが1回減る");
         check((await B.$(".appraisal-result")) === null, "鑑定の結果はほかの人には出ない");
       }
       // 第1ラウンドは同じ品に入って A が競り勝つ。以降は別々の品
