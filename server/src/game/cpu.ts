@@ -4,6 +4,7 @@
 import {
   ITEM_KINDS,
   type ClientMsg,
+  type Commission,
   type ItemKind,
   type Order,
   type PlayerInfo,
@@ -33,6 +34,8 @@ export interface BidView {
   /** 今のラウンドで鑑定した品と結果 */
   appraised?: { lot: number; fake: boolean }[];
   deckLeft: Record<ItemKind, number>;
+  /** みんなの依頼書(省くと無いものとみなす) */
+  commissions?: Commission[];
   round: number;
   totalRounds: number;
 }
@@ -62,6 +65,15 @@ export function itemValues(v: BidView): number[] {
       // 山と今回の出品を合わせても足りない注文書は諦める
       if (ITEM_KINDS.some((x) => m[x] > v.deckLeft[x] + onTable[x])) continue;
       value += o.points / total;
+    }
+    // まだ誰も達成していないみんなの依頼書に要る品(贋作も種類として数える)
+    const shape = countItems(v.me.items);
+    for (const c of v.commissions ?? []) {
+      if (c.winners.length) continue;
+      const m = missing({ id: c.id, name: c.name, needs: c.needs, points: c.points }, shape);
+      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
+      if (total === 0 || m[k] === 0) continue;
+      value += c.points / total;
     }
     return value;
   };
@@ -200,6 +212,7 @@ export class CpuAgent {
       fakeItems: this.secret.fakeItems,
       appraised: this.secret.appraised,
       deckLeft: msg.deckLeft,
+      commissions: msg.commissions,
       round: ph.round,
       totalRounds: ph.totalRounds,
     };

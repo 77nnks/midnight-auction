@@ -299,3 +299,15 @@ td.win { color: #120d18; background: var(--gold); font-weight: bold; }
 .title-items { display: flex; align-items: center; gap: 0.5em; margin-top: 0.5em; padding: 0.5em 0.625em; border: 1px dashed var(--line); border-radius: 0.625em; color: var(--muted); font-size: 0.75em; }
 .title-items span { margin-right: auto; }
 .title-items .icon { width: 3em; height: 3em; }
+/* みんなの依頼書(全員に見える)。注文書(金)と見分けるため青で囲う */
+.commission { border-radius: 8px; padding: 6px 8px; background: rgba(30, 50, 70, 0.35); border: 1px solid #5d87a8; }
+.commission.won { border-color: var(--ok); background: rgba(79, 157, 108, 0.18); }
+.commission.closed { opacity: 0.55; }
+.commission .pts { color: #9fd0f0; }
+.commission-badge { background: #7fb4d9; }
+.commission-done { margin: 0; padding: 6px 10px; border-radius: 8px; background: rgba(127, 180, 217, 0.18); border: 1px solid #7fb4d9; }
+.commission-done b { margin-left: 8px; color: #9fd0f0; }
+.seg.commissions, .dot.commissions { background: #5fd0a8; }
+.commission-list { display: flex; flex-direction: column; gap: 6px; min-width: 200px; }
+.rule-card.wide { max-width: 300px; }
+.rule-card.wide img { max-width: 280px; aspect-ratio: 3 / 2; object-fit: cover; }

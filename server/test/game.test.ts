@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BANTO_ID, type ClientMsg, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
 import { DEFAULT_RULES, Game, resolveLots, validateBid, type GameIO } from "../src/game/game";
-import { ORDER_POOL, dealOrders, makeDeck, scoreHand } from "../src/game/orders";
+import { COMMISSION_PAIRS, ORDER_POOL, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
 
 /** 時間を手で進められる GameIO */
@@ -363,5 +363,55 @@ describe("贋作と鑑定", () => {
     const items = room.players.find((p) => p.id === g.ids[0])!.items;
     expect(p1.fakes).toEqual(items.filter((_, i) => secret.fakeItems[i]));
     expect(p1.score).toBe(scoreHand(p1.orders, items.filter((_, i) => !secret.fakeItems[i]), p1.coins).score);
+  });
+});
+
+describe("みんなの依頼書", () => {
+  it("2種類の依頼書2枚(品が重ならない)と3種類の依頼書1枚を選ぶ", () => {
+    for (let seed = 1; seed <= 20; seed++) {
+      const cs = dealCommissions(seededRng(seed));
+      expect(cs).toHaveLength(3);
+      expect(cs.map((c) => Object.keys(c.needs).length)).toEqual([2, 2, 3]);
+      const a = Object.keys(cs[0].needs);
+      expect(Object.keys(cs[1].needs).some((k) => a.includes(k))).toBe(false);
+      expect(cs.every((c) => c.winners.length === 0 && c.round === null)).toBe(true);
+    }
+  });
+  it("種類がそろっているかは贋作も含めて数える", () => {
+    expect(meetsNeeds({ watch: 1, candle: 1 }, ["candle", "mask", "watch"])).toBe(true);
+    expect(meetsNeeds({ watch: 1, candle: 1 }, ["watch", "watch"])).toBe(false);
+  });
+  it("始めると全員に公開され、最初にそろえた人(同じラウンドなら全員)が結末で点をもらう", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    const cs = g.last(g.ids[1], "room")!.commissions;
+    expect(cs).toHaveLength(3);
+    const target = cs[0];
+    const [a, b] = Object.keys(target.needs) as ItemKind[];
+    const other = (ITEM_KINDS.find((k) => !(k in target.needs)) ?? "mask") as ItemKind;
+    // 1回目は a を2点、2回目は b を2点出す(P1 と P2 が1点ずつ取る)
+    const piece = (kind: ItemKind) => ({ kind, fake: false });
+    (g.game as unknown as { deck: { kind: ItemKind; fake: boolean }[] }).deck = [piece(a), piece(a), piece(other), piece(b), piece(b), piece(other), ...makeDeck(seededRng(9))];
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    for (const r of [1, 2]) {
+      g.send(g.ids[0], { t: "bid", round: r, lot: 0, amount: 1 });
+      g.send(g.ids[1], { t: "bid", round: r, lot: 1, amount: 1 });
+      g.send(g.ids[2], { t: "bid", round: r, lot: null, amount: 0 });
+      const won = g.last(g.ids[2], "room")!.commissions.find((c) => c.id === target.id)!;
+      if (r === 1) expect(won.winners).toEqual([]);
+      else expect(won).toMatchObject({ winners: [g.ids[0], g.ids[1]], round: 2 });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    for (let r = 3; r <= DEFAULT_RULES.rounds; r++) {
+      for (const id of g.ids) g.send(id, { t: "bid", round: r, lot: null, amount: 0 });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    const scores = g.last(g.ids[0], "finale")!.result.scores;
+    const pts = (id: string) => scores.find((s) => s.playerId === id)!;
+    expect(pts(g.ids[0]).commissionPoints).toBeGreaterThanOrEqual(target.points);
+    expect(pts(g.ids[1]).commissionPoints).toBeGreaterThanOrEqual(target.points);
+    expect(pts(g.ids[2]).commissionPoints).toBe(0);
+    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints);
+    expect(COMMISSION_PAIRS.length).toBeGreaterThanOrEqual(4);
   });
 });
