@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 7;
+export const PROTOCOL_VERSION = 8;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -49,10 +49,13 @@ export interface Commission {
 
 /**
  * 毎ラウンドの「趣向」(その夜だけの特別なきまり)。入札の前に全員に公開される。
- * 第1ラウンドは必ず quiet、第2ラウンド以降は山から1枚ずつめくる。
+ * 第1ラウンドは必ず quiet、第2ラウンド以降は山から1枚ずつめくる。最終ラウンドは必ず grand(大競り)。
  */
-export type TwistKind = "quiet" | "centerpiece" | "veiled" | "patron";
-export const TWIST_KINDS: readonly TwistKind[] = ["quiet", "centerpiece", "veiled", "patron"];
+export type TwistKind = "quiet" | "centerpiece" | "veiled" | "patron" | "grand";
+export const TWIST_KINDS: readonly TwistKind[] = ["quiet", "centerpiece", "veiled", "patron", "grand"];
+
+/** 最終ラウンドの「大競り」: 出品は1品だけで、落札した人は品に加えて結末でこの点をもらう */
+export const GRAND_BONUS = 5;
 
 /** 後援者の祝儀の夜に、何も落札しなかった人がもらう金貨 */
 export const PATRON_GIFT = 3;
@@ -62,6 +65,7 @@ export const TWIST_INFO: Record<TwistKind, { name: string; text: string }> = {
   centerpiece: { name: "目玉の一品", text: "1品目を落札した人は、同じ品をもう1点もらえます(山に残っていれば)。" },
   veiled: { name: "覆いの品", text: "3品目は覆いがかかっていて、公開まで何の品かわかりません。" },
   patron: { name: "後援者の祝儀", text: `このラウンドで何も落札しなかった人は、金貨+${PATRON_GIFT}枚。` },
+  grand: { name: "最後の大競り", text: `最終ラウンドは1品だけ。落札した人は品に加えて、結末で+${GRAND_BONUS}点。` },
 };
 
 /** 1試合で使える鑑定の回数 */
@@ -118,6 +122,7 @@ export interface FinalScore {
   fakes: ItemKind[]; // 持っていた贋作(結末で全員に公開。得点にならない)
   orderPoints: number;
   commissionPoints: number; // みんなの依頼書のボーナス
+  grandPoints: number; // 最後の大競りのボーナス
   leftoverItems: number; // 注文書に使わなかった品の数(1つ1点)
   coins: number; // 残った金貨(3枚で1点)
   score: number;

@@ -317,3 +317,4 @@ td.win { color: #120d18; background: var(--gold); font-weight: bold; }
 .rival-badge { font-style: normal; font-size: 12px; background: #c97a7a; color: #1a1008; border-radius: 999px; padding: 0 8px; font-weight: bold; }
 .my-hint { margin: 0; font-size: 12px; color: #f0b9b9; display: flex; align-items: center; gap: 4px; }
 .my-hint .icon { width: 20px; height: 20px; }
+.seg.grand, .dot.grand { background: #f08a5d; }

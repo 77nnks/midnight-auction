@@ -2,6 +2,7 @@
 // 自分の注文書・持ち物・金貨と、公開情報(出品・山の残り・ほかの人の持ち物)だけを見て入札する。
 // 入札の決め方(decideBid)は乱数を渡せば結果が決まる形にして、テストできるようにしている。
 import {
+  GRAND_BONUS,
   ITEM_KINDS,
   type ClientMsg,
   type Commission,
@@ -115,6 +116,7 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   const values = itemValues(v).map((val, i) => {
     if (level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i)) val = Math.max(1, val * 0.85);
     if (level !== "novice" && v.twist === "centerpiece" && i === CENTERPIECE_LOT && val > 0) val *= 1.6; // 2点もらえる
+    if (v.twist === "grand" && val > 0) val += GRAND_BONUS; // 最後の大競りは落札で点がもらえる
     return val;
   });
   const roundsLeft = v.totalRounds - v.round + 1;

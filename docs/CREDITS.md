@@ -33,7 +33,7 @@
 | `client/public/icons/{watch,mask,candle,jewelbox,portrait,perfume}.png` | 品物のアイコン(入札・公開・持ち物・注文書) |
 | `client/public/icons/ui-{coin,seal,loupe,scroll}.png` | 金貨・封・鑑定・注文書の記号 |
 | `client/public/art/step-{orders,bid,reveal}.jpg` | 開幕と「遊び方」の3コマ |
-| `client/public/art/twist-{quiet,centerpiece,veiled,patron}.jpg` | 今夜の趣向の絵札 |
+| `client/public/art/twist-{quiet,centerpiece,veiled,patron,grand}.jpg` | 今夜の趣向の絵札 |
 | `client/public/art/{real,fake,sold,passed}.png` | 真作・贋作の札、公開の「落札」「流れた」の印 |
 | `client/public/art/title.jpg` | タイトル画面の絵 |
 | `client/public/art/cpu-{novice,dealer,expert}.png`, `client/public/art/online.png` | タイトル画面のライバルの顔と「みんなで遊ぶ」の絵 |

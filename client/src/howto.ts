@@ -49,6 +49,12 @@ export const HOWTO: Record<HowToKind, HowTo> = {
     goal: "3品目は公開まで中身がわかりません。",
     tip: "山の残りの数から、出そうな品を読みましょう。",
   },
+  grand: {
+    title: "最後の大競り",
+    img: "/art/twist-grand.jpg",
+    goal: "最終ラウンドは1品だけ。落札すると、結末で+5点。",
+    tip: "残った金貨は3枚で1点。ここで使い切るか、残すか。",
+  },
   patron: {
     title: "後援者の祝儀",
     img: "/art/twist-patron.jpg",
@@ -63,6 +69,7 @@ export const TWIST_SHORT: Record<TwistKind, string> = {
   centerpiece: "1品目は2点もらえる",
   veiled: "3品目は公開まで秘密",
   patron: "何も取らなければ金貨+3",
+  grand: "1品だけ。落札で+5点",
 };
 
 const SEEN_KEY = "ma.howtoSeen";

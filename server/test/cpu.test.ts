@@ -24,6 +24,17 @@ function view(over: Partial<BidView> = {}): BidView {
   };
 }
 
+describe("CPU の大競り", () => {
+  it("最後の大競りでは、注文書に要らない品でも見送らずに金貨を使う", () => {
+    const v = view({ lots: ["mask"], twist: "grand", round: 8, totalRounds: 8 });
+    for (const level of ["dealer", "expert"] as CpuLevel[]) {
+      const b = decideBid(v, level, seededRng(3));
+      expect(b.lot).toBe(0);
+      expect(b.amount).toBeGreaterThan(1);
+    }
+  });
+});
+
 describe("CPU の読み", () => {
   it("ほかの人の注文書の手がかりは、相手が集めている品として数える", () => {
     expect(rivalsCollect([player("a", 10, [], "perfume")]).has("perfume")).toBe(true);

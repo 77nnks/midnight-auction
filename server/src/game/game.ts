@@ -2,6 +2,7 @@
 // 通信には触らず GameIO 経由で送るので、テストでは時間と乱数を差し替えて動かせる。
 import {
   APPRAISALS_PER_GAME,
+  GRAND_BONUS,
   BANTO_ID,
   ITEM_KINDS,
   type ClientMsg,
@@ -66,6 +67,7 @@ interface Player {
   items: ItemKind[];
   fakes: boolean[]; // items と同じ並びで、贋作かどうか(本人にだけ送る)
   orders: Order[];
+  grandPoints: number; // 最後の大競りのボーナス
   hint: ItemKind | null; // 注文書の手がかり(全員に公開)
   appraisalsLeft: number;
   appraised: { lot: number; fake: boolean }[]; // 今のラウンドで鑑定した品
@@ -134,7 +136,7 @@ export class Game {
     if (this.phase.kind !== "lobby") return { error: "この部屋はもう始まっています" };
     if (this.players.length >= MAX_PLAYERS) return { error: `この部屋は満員です(${MAX_PLAYERS}人まで)` };
     const clean = name.trim().slice(0, 12) || "古物商";
-    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], hint: null, appraisalsLeft: 0, appraised: [] };
+    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], grandPoints: 0, hint: null, appraisalsLeft: 0, appraised: [] };
     this.players.push(p);
     this.broadcastRoom();
     return p.id;
@@ -205,6 +207,8 @@ export class Game {
     const rng = this.io.rng;
     this.deck = makeDeck(rng);
     this.twists = this.rules.twists ? twistSchedule(rng, this.rules.rounds) : Array<TwistKind>(this.rules.rounds).fill("quiet");
+    // 最終ラウンドは大競り(1品だけ、落札で結末にボーナス)。金貨を残すか使い切るかの山場にする
+    if (this.rules.twists && this.rules.rounds > 1) this.twists[this.rules.rounds - 1] = "grand";
     const hands = dealOrders(rng, this.players.length);
     this.commissions = dealCommissions(rng);
     this.finale = null;
@@ -213,6 +217,7 @@ export class Game {
       p.items = [];
       p.fakes = [];
       p.orders = hands[i];
+      p.grandPoints = 0;
       p.hint = pickHint(rng, p.orders);
       p.appraisalsLeft = this.rules.appraisals;
       p.appraised = [];
@@ -223,13 +228,13 @@ export class Game {
   }
 
   private startRound(round: number) {
-    this.lots = this.deck.splice(0, this.rules.lotsPerRound);
+    const twist = this.twists[round - 1] ?? "quiet";
+    this.lots = this.deck.splice(0, twist === "grand" ? 1 : this.rules.lotsPerRound);
     this.bids.clear();
     for (const p of this.players) {
       p.appraised = [];
       this.sendSecret(p);
     }
-    const twist = this.twists[round - 1] ?? "quiet";
     // 覆いの品は中身を送らない
     const shown = this.lots.map((piece, i) => (twist === "veiled" && i === VEILED_LOT ? null : piece.kind));
     const endsAt = this.io.now() + this.rules.biddingMs;
@@ -314,6 +319,7 @@ export class Game {
       p.items.push(...result.gained[p.id]);
       p.fakes.push(...gainedFakes.get(p.id)!);
       result.appraisedBy[p.id] = p.appraised.map((a) => a.lot);
+      if (ph.twist === "grand" && result.winners.includes(p.id)) p.grandPoints += GRAND_BONUS;
     }
     // みんなの依頼書: まだ誰も達成していないものを、このラウンドでそろった人(全員)が達成する
     for (const c of this.commissions) {
@@ -357,7 +363,8 @@ export class Game {
           fakes: p.items.filter((_, i) => p.fakes[i]),
           ...hand,
           commissionPoints,
-          score: hand.score + commissionPoints,
+          grandPoints: p.grandPoints,
+          score: hand.score + commissionPoints + p.grandPoints,
         };
       })
       .sort((a, b) => b.score - a.score || b.coins - a.coins);
@@ -373,6 +380,7 @@ export class Game {
       p.items = [];
       p.fakes = [];
       p.orders = [];
+      p.grandPoints = 0;
       p.hint = null;
       p.appraisalsLeft = 0;
       p.appraised = [];
