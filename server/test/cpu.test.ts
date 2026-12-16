@@ -50,6 +50,12 @@ describe("CPU の品の値打ち", () => {
     const [, maskDone] = itemValues(view({ commissions: [{ ...c, winners: ["a"], round: 1 }] }));
     expect(maskDone).toBe(1);
   });
+  it("鑑定で贋作とわかった品でも、依頼書の分の値打ちは残る", () => {
+    const c = { id: "dancer", name: "踊り子の楽屋", needs: { mask: 1, perfume: 1 }, points: 5, winners: [] as string[], round: null };
+    const [, fakeMask, fakePortrait] = itemValues(view({ commissions: [c], appraised: [{ lot: 1, fake: true }, { lot: 2, fake: true }] }));
+    expect(fakeMask).toBeCloseTo(5 / 2);
+    expect(fakePortrait).toBe(0);
+  });
   it("注文書に要る品ほど高く、要らない品は1点(余り物)", () => {
     const [watch, mask, portrait] = itemValues(view());
     expect(mask).toBe(1);

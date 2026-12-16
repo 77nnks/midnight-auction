@@ -57,6 +57,19 @@ export function itemValues(v: BidView): number[] {
   const have = countItems(v.me.items.filter((_, i) => !v.fakeItems?.[i]));
   const known = v.lots.filter((k): k is ItemKind => k !== null);
   const onTable = countItems(known);
+  // まだ誰も達成していないみんなの依頼書に要る品(贋作も種類として数える)
+  const shape = countItems(v.me.items);
+  const commissionValue = (k: ItemKind) => {
+    let value = 0;
+    for (const c of v.commissions ?? []) {
+      if (c.winners.length) continue;
+      const m = missing({ id: c.id, name: c.name, needs: c.needs, points: c.points }, shape);
+      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
+      if (total === 0 || m[k] === 0) continue;
+      value += c.points / total;
+    }
+    return value;
+  };
   const valueOf = (k: ItemKind) => {
     let value = 1;
     for (const o of v.orders) {
@@ -67,20 +80,12 @@ export function itemValues(v: BidView): number[] {
       if (ITEM_KINDS.some((x) => m[x] > v.deckLeft[x] + onTable[x])) continue;
       value += o.points / total;
     }
-    // まだ誰も達成していないみんなの依頼書に要る品(贋作も種類として数える)
-    const shape = countItems(v.me.items);
-    for (const c of v.commissions ?? []) {
-      if (c.winners.length) continue;
-      const m = missing({ id: c.id, name: c.name, needs: c.needs, points: c.points }, shape);
-      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
-      if (total === 0 || m[k] === 0) continue;
-      value += c.points / total;
-    }
-    return value;
+    return value + commissionValue(k);
   };
   return v.lots.map((k, i) => {
     const check = v.appraised?.find((a) => a.lot === i);
-    if (check?.fake) return 0; // 鑑定で贋作とわかった品には値打ちがない
+    // 鑑定で贋作とわかった品は注文書にも余り物にもならないが、依頼書は種類だけで達成できる
+    if (check?.fake && k !== null) return commissionValue(k);
     if (k !== null) return valueOf(k);
     // 覆いの品: 山に残っている品の割合で見込む
     const total = ITEM_KINDS.reduce((s, x) => s + v.deckLeft[x], 0);
