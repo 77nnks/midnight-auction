@@ -150,7 +150,7 @@ function titleSide(): string {
 const GUIDE: { img: string; title: string; text: string }[] = [
   { img: "/art/step-orders.jpg", title: "注文書の品を集める", text: "自分だけの注文書が2枚。書かれた品をそろえると大きな点になる。" },
   { img: "/art/step-bid.jpg", title: "1品選んで金貨を伏せる", text: "毎回3品が出る。ほしい1品を選び、金貨を伏せて封をする。" },
-  { img: "/art/step-reveal.jpg", title: "一斉に公開", text: "選んだ人が1人なら言い値で買える。かぶったら高いほうが落札。負けたら払わない。" },
+  { img: "/art/step-reveal.jpg", title: "一斉に公開", text: "選んだ人が1人なら言い値で買える。かぶったら高いほうが落札。負けた人は払わず、落札者の金貨を分けてもらえる。" },
   { img: "/art/fake.png", title: "贋作に気をつける", text: "各種類に1点ずつ贋作がまじる。鑑定(1試合3回)で自分だけ真贋がわかる。" },
   { img: "/icons/ui-scroll.png", title: "8回で決着", text: "そろった注文書・余った品・残った金貨の合計で、いちばん点の高い人の勝ち。" },
 ];
@@ -497,7 +497,7 @@ function rulePages(): { label: string; body: string }[] {
     (k) => `<figure class="rule-card"><img src="${HOWTO[k].img}" alt=""><figcaption><b>${HOWTO[k].title}</b><span>${HOWTO[k].goal}</span></figcaption></figure>`,
   );
   return [
-    { label: "流れ", body: `${stepsHtml()}<p class="page-note">負けたら払わない ・ 1人だけなら言い値で買える ・ 同額は流れる ・ 全8回、毎回 ${uiIcon("coin")}+2枚</p>` },
+    { label: "流れ", body: `${stepsHtml()}<p class="page-note">負けたら払わず、落札者の金貨を山分け ・ 1人だけなら言い値で買える ・ 同額は流れる ・ 全8回、毎回 ${uiIcon("coin")}+2枚</p>` },
     {
       label: "得点",
       body: `<div class="score-rule">
@@ -601,7 +601,7 @@ function renderRoom() {
                  <button class="seal primary">封をする</button>`
         }
       </div>
-      ${sealed ? "" : `<p class="bid-rule">かぶった品は高いほうが落札。負けたら払わない。1人だけなら言い値で買える</p>`}
+      ${sealed ? "" : `<p class="bid-rule">かぶった品は高いほうが落札。負けた人は落札者の金貨を山分け。1人だけなら言い値で買える</p>`}
       ${state.bidError ? `<p class="error">${esc(state.bidError)}</p>` : ""}
     </div>`;
   } else if (ph.kind === "reveal") {
@@ -616,6 +616,7 @@ function renderRoom() {
     const mySummary = [
       gained.length ? `<span class="gain">${gained.map((k) => icon(k)).join("")}を手に入れた</span>` : "",
       r.paid[mine] ? `<span class="pay">${uiIcon("coin")}−${r.paid[mine]}</span>` : "",
+      r.shares[mine] ? `<span class="bonus">競り負けの分け前 ${uiIcon("coin")}+${r.shares[mine]}</span>` : "",
       r.bonus[mine] ? `<span class="bonus">祝儀 ${uiIcon("coin")}+${r.bonus[mine]}</span>` : "",
       gotFake ? `<span class="fake-note">…でも贋作だった</span>` : "",
     ].join("");

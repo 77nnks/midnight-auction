@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 9;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -100,6 +100,11 @@ export interface RevealResult {
   paid: Record<string, number>;
   /** プレイヤーごとの、このラウンドに手に入れた品(目玉の一品のおまけを含む) */
   gained: Record<string, ItemKind[]>;
+  /**
+   * プレイヤーごとの、競り負けた品の分け前。落札者が払った金貨は、その品で競り負けた人(番頭を除く)で等分する
+   * (割り切れない分と、競り負けた人がいないときは市場に入る)
+   */
+  shares: Record<string, number>;
   /** プレイヤーごとの、趣向でもらった金貨(後援者の祝儀)。毎ラウンドの収入は含まない */
   bonus: Record<string, number>;
   /** プレイヤーごとの、このラウンドに鑑定した品の位置(結果の真贋は本人にしか送らない) */

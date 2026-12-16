@@ -315,7 +315,7 @@ export class Game {
       if (ph.twist === "centerpiece" && i === CENTERPIECE_LOT && extra) list.push(extra.fake);
     });
     for (const p of this.players) {
-      p.coins += -result.paid[p.id] + result.bonus[p.id] + this.rules.incomePerRound;
+      p.coins += -result.paid[p.id] + result.shares[p.id] + result.bonus[p.id] + this.rules.incomePerRound;
       p.items.push(...result.gained[p.id]);
       p.fakes.push(...gainedFakes.get(p.id)!);
       result.appraisedBy[p.id] = p.appraised.map((a) => a.lot);

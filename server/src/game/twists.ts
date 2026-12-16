@@ -40,6 +40,7 @@ export interface SettleInput {
 /**
  * 1ラウンドの精算。品ごとに最高額の人が落札する。最高額が同額なら流れる(誰も払わない)。
  * 趣向に応じて、もらえる品・祝儀を決める。番頭が落札した品は市場から消える。
+ * 落札者(番頭を除く)が払った金貨は、その品で競り負けた人で分ける。
  */
 export function settleRound(inp: SettleInput): RevealResult {
   const { twist, lots, bids, playerIds } = inp;
@@ -48,6 +49,7 @@ export function settleRound(inp: SettleInput): RevealResult {
   const paid: Record<string, number> = Object.fromEntries(playerIds.map((id) => [id, 0]));
   const gained: Record<string, ItemKind[]> = Object.fromEntries(playerIds.map((id) => [id, [] as ItemKind[]]));
   const bonus: Record<string, number> = Object.fromEntries(playerIds.map((id) => [id, 0]));
+  const shares: Record<string, number> = Object.fromEntries(playerIds.map((id) => [id, 0]));
 
   lots.forEach((kind, i) => {
     const bidsOnLot = Object.entries(bids).map(([id, a]) => ({ id, amount: a[i] ?? 0 }));
@@ -57,7 +59,13 @@ export function settleRound(inp: SettleInput): RevealResult {
     winners.push(winner);
     tied.push(who.length > 1);
 
-    if (winner && winner in paid) paid[winner] += bids[winner][i];
+    if (winner && winner in paid) {
+      paid[winner] += bids[winner][i];
+      // 払った金貨は、この品で競り負けた人(番頭を除く)で等分する
+      const losers = bidsOnLot.filter((c) => c.id !== winner && c.amount > 0 && c.id in shares).map((c) => c.id);
+      const each = losers.length ? Math.floor(bids[winner][i] / losers.length) : 0;
+      for (const id of losers) shares[id] += each;
+    }
     if (winner && winner in gained) {
       gained[winner].push(kind);
       if (twist === "centerpiece" && i === CENTERPIECE_LOT) {
@@ -69,5 +77,5 @@ export function settleRound(inp: SettleInput): RevealResult {
 
   if (twist === "patron") for (const id of playerIds) if (gained[id].length === 0) bonus[id] = PATRON_GIFT;
   const appraisedBy: Record<string, number[]> = Object.fromEntries(playerIds.map((id) => [id, [] as number[]]));
-  return { bids, winners, tied, paid, gained, bonus, appraisedBy };
+  return { bids, winners, tied, paid, gained, shares, bonus, appraisedBy };
 }
