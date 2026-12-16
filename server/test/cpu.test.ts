@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { ItemKind, Order, PlayerInfo, ServerMsg } from "../../shared/src/protocol";
-import { chooseAppraisal, decideBid, itemValues, type BidView, type CpuLevel } from "../src/game/cpu";
+import { chooseAppraisal, decideBid, itemValues, rivalsCollect, type BidView, type CpuLevel } from "../src/game/cpu";
 import { DEFAULT_RULES } from "../src/game/game";
 import { ORDER_POOL } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
 import { startSolo } from "../src/game/solo";
 
 const order = (id: string) => ORDER_POOL.find((o) => o.id === id)!;
-const player = (id: string, coins: number, items: ItemKind[] = []): PlayerInfo => ({ id, name: id, connected: true, isHost: false, coins, items });
+const player = (id: string, coins: number, items: ItemKind[] = [], hint: ItemKind | null = null): PlayerInfo => ({ id, name: id, connected: true, isHost: false, coins, items, hint });
 const fullDeck = { watch: 5, mask: 5, candle: 5, jewelbox: 5, portrait: 5, perfume: 5 };
 
 function view(over: Partial<BidView> = {}): BidView {
@@ -23,6 +23,13 @@ function view(over: Partial<BidView> = {}): BidView {
     ...over,
   };
 }
+
+describe("CPU の読み", () => {
+  it("ほかの人の注文書の手がかりは、相手が集めている品として数える", () => {
+    expect(rivalsCollect([player("a", 10, [], "perfume")]).has("perfume")).toBe(true);
+    expect(rivalsCollect([player("a", 0, [], "perfume")]).has("perfume")).toBe(false); // 金貨が無ければ競ってこない
+  });
+});
 
 describe("CPU の品の値打ち", () => {
   it("まだ誰も達成していないみんなの依頼書に要る品は値打ちが上がる(達成済みなら上がらない)", () => {

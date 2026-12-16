@@ -88,10 +88,11 @@ export function itemValues(v: BidView): number[] {
   });
 }
 
-/** ほかの人が集めていそうな品(2つ以上持っている種類)。目利きはここに競りかける */
-function rivalsCollect(others: PlayerInfo[]): Set<ItemKind | null> {
+/** ほかの人が集めていそうな品(2つ以上持っている種類と、公開された注文書の手がかり)。目利きはここに競りかける */
+export function rivalsCollect(others: PlayerInfo[]): Set<ItemKind | null> {
   const s = new Set<ItemKind | null>();
   for (const p of others) {
+    if (p.hint && p.coins > 0) s.add(p.hint);
     const c = countItems(p.items);
     for (const k of ITEM_KINDS) if (c[k] >= 2 && p.coins > 0) s.add(k);
   }
