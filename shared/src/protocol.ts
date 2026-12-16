@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -31,6 +31,20 @@ export interface Order {
   name: string;
   needs: Partial<Record<ItemKind, number>>;
   points: number;
+}
+
+/**
+ * みんなの依頼書。試合の始めに全員へ公開される。書かれた種類の品を最初にそろえた人
+ * (同じラウンドにそろった人が複数いれば全員)が結末で points 点をもらう。
+ * 依頼主は見た目しか見ないので贋作でも種類がそろえばよく、品は手元に残る(注文書にも使える)。
+ */
+export interface Commission {
+  id: string;
+  name: string;
+  needs: Partial<Record<ItemKind, number>>;
+  points: number;
+  winners: string[]; // 達成した人(まだなら空)
+  round: number | null; // 達成したラウンド
 }
 
 /**
@@ -101,6 +115,7 @@ export interface FinalScore {
   completed: string[]; // 仕上がった注文書の id
   fakes: ItemKind[]; // 持っていた贋作(結末で全員に公開。得点にならない)
   orderPoints: number;
+  commissionPoints: number; // みんなの依頼書のボーナス
   leftoverItems: number; // 注文書に使わなかった品の数(1つ1点)
   coins: number; // 残った金貨(3枚で1点)
   score: number;
@@ -119,6 +134,7 @@ export type ServerMsg =
       sealedIds: string[]; // 今のラウンドで封をした人
       readyIds: string[]; // 開幕・公開の画面で「次へ」を押した人
       deckLeft: Record<ItemKind, number>; // 山に残っている品の数(公開情報。覆いの品は公開まで山に数える)
+      commissions: Commission[]; // みんなの依頼書(公開情報。待合室では空)
       serverTime: number;
     }
   | { t: "orders"; orders: Order[] } // 自分の注文書(本人だけ)

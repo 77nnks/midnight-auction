@@ -5,6 +5,7 @@ import {
   BANTO_ID,
   ITEM_KINDS,
   type ClientMsg,
+  type Commission,
   type FinaleResult,
   type ItemKind,
   type Order,
@@ -14,7 +15,7 @@ import {
   type ServerMsg,
   type TwistKind,
 } from "../../../shared/src/protocol";
-import { countItems, dealOrders, makeDeck, scoreHand, type Piece } from "./orders";
+import { countItems, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand, type Piece } from "./orders";
 import { randInt, type Rng } from "./rng";
 import { CENTERPIECE_LOT, VEILED_LOT, settleRound, twistSchedule } from "./twists";
 
@@ -101,6 +102,7 @@ export class Game {
   private cancelTimer: (() => void) | null = null;
   private deck: Piece[] = [];
   private twists: TwistKind[] = [];
+  private commissions: Commission[] = [];
   private lots: Piece[] = []; // 今のラウンドの出品(覆いの品の中身と真贋はここにだけある)
   private bids = new Map<string, number[]>();
   private ready = new Set<string>();
@@ -197,6 +199,7 @@ export class Game {
     this.deck = makeDeck(rng);
     this.twists = this.rules.twists ? twistSchedule(rng, this.rules.rounds) : Array<TwistKind>(this.rules.rounds).fill("quiet");
     const hands = dealOrders(rng, this.players.length);
+    this.commissions = dealCommissions(rng);
     this.finale = null;
     this.players.forEach((p, i) => {
       p.coins = this.rules.startCoins;
@@ -304,6 +307,15 @@ export class Game {
       p.fakes.push(...gainedFakes.get(p.id)!);
       result.appraisedBy[p.id] = p.appraised.map((a) => a.lot);
     }
+    // みんなの依頼書: まだ誰も達成していないものを、このラウンドでそろった人(全員)が達成する
+    for (const c of this.commissions) {
+      if (c.winners.length) continue;
+      const done = this.players.filter((p) => meetsNeeds(c.needs, p.items)).map((p) => p.id);
+      if (done.length) {
+        c.winners = done;
+        c.round = ph.round;
+      }
+    }
     const endsAt = this.io.now() + this.rules.revealMs;
     this.setPhase(
       { kind: "reveal", round: ph.round, totalRounds: ph.totalRounds, twist: ph.twist, lots, result, endsAt },
@@ -323,17 +335,23 @@ export class Game {
 
   private finish() {
     const scores = this.players
-      .map((p) => ({
-        playerId: p.id,
-        name: p.name,
-        orders: p.orders,
-        fakes: p.items.filter((_, i) => p.fakes[i]),
-        ...scoreHand(
+      .map((p) => {
+        const hand = scoreHand(
           p.orders,
           p.items.filter((_, i) => !p.fakes[i]),
           p.coins,
-        ),
-      }))
+        );
+        const commissionPoints = this.commissions.filter((c) => c.winners.includes(p.id)).reduce((s, c) => s + c.points, 0);
+        return {
+          playerId: p.id,
+          name: p.name,
+          orders: p.orders,
+          fakes: p.items.filter((_, i) => p.fakes[i]),
+          ...hand,
+          commissionPoints,
+          score: hand.score + commissionPoints,
+        };
+      })
       .sort((a, b) => b.score - a.score || b.coins - a.coins);
     this.finale = { scores };
     this.setPhase({ kind: "finale" }, null, null);
@@ -351,6 +369,7 @@ export class Game {
       p.appraised = [];
     }
     this.finale = null;
+    this.commissions = [];
     this.setPhase({ kind: "lobby" }, null, null);
   }
 
@@ -376,6 +395,7 @@ export class Game {
       sealedIds: this.phase.kind === "bidding" ? [...this.bids.keys()] : [],
       readyIds: [...this.ready],
       deckLeft: Object.fromEntries(ITEM_KINDS.map((k) => [k, deckLeft[k]])) as Record<ItemKind, number>,
+      commissions: this.commissions.map((c) => ({ ...c, winners: [...c.winners] })),
       serverTime: this.io.now(),
     };
   }

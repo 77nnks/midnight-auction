@@ -25,6 +25,13 @@ function view(over: Partial<BidView> = {}): BidView {
 }
 
 describe("CPU の品の値打ち", () => {
+  it("まだ誰も達成していないみんなの依頼書に要る品は値打ちが上がる(達成済みなら上がらない)", () => {
+    const c = { id: "dancer", name: "踊り子の楽屋", needs: { mask: 1, perfume: 1 }, points: 5, winners: [] as string[], round: null };
+    const [, mask] = itemValues(view({ commissions: [c] }));
+    expect(mask).toBeCloseTo(1 + 5 / 2);
+    const [, maskDone] = itemValues(view({ commissions: [{ ...c, winners: ["a"], round: 1 }] }));
+    expect(maskDone).toBe(1);
+  });
   it("注文書に要る品ほど高く、要らない品は1点(余り物)", () => {
     const [watch, mask, portrait] = itemValues(view());
     expect(mask).toBe(1);

@@ -1,6 +1,6 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
-import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type Commission, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom, getServerUrl, lastRoom, prepareRejoin, setServerUrl } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage, type Mood, type Person } from "./stage";
@@ -413,6 +413,41 @@ function playersBar(room: Room): string {
 }
 
 /** 自分の注文書と、そろい具合。重なる品は先の注文書から順に割り当てて見せる(得点の計算は結末でいちばん得な組み合わせを選ぶ) */
+/** みんなの依頼書ごとの、自分のそろい具合(贋作も種類として数える) */
+function commissionProgress(c: Commission): { k: ItemKind; got: boolean }[] {
+  const me = state.room?.players.find((p) => p.id === state.playerId);
+  const have = new Set(me?.items ?? []);
+  return (Object.keys(c.needs) as ItemKind[]).map((k) => ({ k, got: have.has(k) }));
+}
+
+/** まだ誰も達成していない依頼書のうち、自分が持っていない種類(入札中の品に印を付けるため) */
+function commissionNeeded(): Set<ItemKind> {
+  const out = new Set<ItemKind>();
+  for (const c of state.room?.commissions ?? []) if (!c.winners.length) for (const x of commissionProgress(c)) if (!x.got) out.add(x.k);
+  return out;
+}
+
+function commissionsPanel(): string {
+  const cs = state.room?.commissions ?? [];
+  if (!cs.length) return "";
+  const rows = cs.map((c) => {
+    const parts = commissionProgress(c);
+    const mine = c.winners.includes(state.playerId ?? "");
+    const left = parts.filter((x) => !x.got).length;
+    const st = c.winners.length
+      ? mine
+        ? "✔ あなたが達成!"
+        : `${c.winners.map((id) => esc(nameOf(id))).join("、")}が達成`
+      : `あと${left}種類 ・ 早い者勝ち`;
+    return `<div class="commission${c.winners.length ? (mine ? " won" : " closed") : ""}">
+      <div class="order-head"><b>${esc(c.name)}</b><span class="pts">+${c.points}点</span></div>
+      <div class="order-needs">${parts.map((x) => `<span class="need${x.got ? " got" : ""}" title="${ITEM_LABEL[x.k]}">${icon(x.k)}</span>`).join("")}</div>
+      <div class="order-state">${st}</div>
+    </div>`;
+  });
+  return `<h3>${uiIcon("scroll")}みんなの依頼書 <small>👀全員に見える</small></h3>${rows.join("")}`;
+}
+
 function ordersPanel(): string {
   if (!state.orders.length) return "";
   const rows = orderProgress().map(({ order: o, parts }) => {
@@ -428,8 +463,8 @@ function ordersPanel(): string {
       <div class="order-state">${done ? "✔ そろった!" : `あと${missing}点`}</div>
     </div>`;
   });
-  return `<div class="my-orders"><h3>${uiIcon("scroll")}あなたの注文書 <small>🔒自分だけ</small></h3>${rows.join("")}
-    <p class="score-hint" title="得点 = そろった注文書の点 + 余った品1つ1点 + 金貨3枚で1点">${uiIcon("scroll")}の点 + 余った品×1 + ${uiIcon("coin")}3枚=1点</p></div>`;
+  return `<div class="my-orders">${commissionsPanel()}<h3>${uiIcon("scroll")}あなたの注文書 <small>🔒自分だけ</small></h3>${rows.join("")}
+    <p class="score-hint" title="得点 = そろった注文書の点 + 達成した依頼書の点 + 余った品1つ1点 + 金貨3枚で1点">${uiIcon("scroll")}の点 + 余った品×1 + ${uiIcon("coin")}3枚=1点</p></div>`;
 }
 
 function twistBanner(twist: TwistKind): string {
@@ -465,9 +500,16 @@ function rulePages(): { label: string; body: string }[] {
       label: "得点",
       body: `<div class="score-rule">
         <div>${uiIcon("scroll")}<b>そろった注文書</b><span>書かれた点</span></div>
+        <div>👀<b>達成した依頼書</b><span>+5〜8点</span></div>
         <div><span class="icons">${icon("watch")}${icon("mask")}</span><b>余った品</b><span>1つ1点</span></div>
         <div>${uiIcon("coin")}<b>残った金貨</b><span>3枚で1点</span></div>
       </div>`,
+    },
+    {
+      label: "依頼書",
+      body: `<div class="rule-pair"><figure class="rule-card wide"><img src="/art/commission.jpg" alt="" onerror="this.onerror=null;this.src='/art/step-orders.jpg'"><figcaption><b>みんなの依頼書</b><span>全員に見える3枚。書かれた種類を最初にそろえた人が +5〜8点</span></figcaption></figure>
+        ${(state.room?.commissions ?? []).length ? `<div class="commission-list">${state.room!.commissions.map((c) => `<div class="commission"><div class="order-head"><b>${esc(c.name)}</b><span class="pts">+${c.points}点</span></div><div class="order-needs">${(Object.keys(c.needs) as ItemKind[]).map((k) => `<span class="need got">${icon(k)}</span>`).join("")}</div></div>`).join("")}</div>` : ""}</div>
+        <p class="page-note">同じラウンドにそろえば全員もらえる ・ 贋作でも種類がそろえばよい ・ 品は手元に残る</p>`,
     },
     {
       label: "贋作",
@@ -517,6 +559,7 @@ function renderRoom() {
   } else if (ph.kind === "bidding") {
     const sealed = room.sealedIds.includes(state.playerId ?? "");
     const needed = stillNeeded();
+    const forCommission = commissionNeeded();
     const waiting = room.players.filter((p) => !room.sealedIds.includes(p.id)).length;
     const coins = me?.coins ?? 0;
     const pick = state.pick;
@@ -531,7 +574,7 @@ function renderRoom() {
         .map(
           (k, i) => `<div class="lot pickable${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}${pick === i ? " selected" : ""}${sealed ? " locked" : ""}" data-i="${i}" role="button" tabindex="0" aria-pressed="${pick === i}">
             <div class="lot-head">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></div>
-            <div class="badges">${k && needed.has(k) ? `<em class="need-badge">注文書に必要</em>` : ""}${lotNote(ph.twist, i)}</div>
+            <div class="badges">${k && needed.has(k) ? `<em class="need-badge">注文書に必要</em>` : ""}${k && forCommission.has(k) ? `<em class="need-badge commission-badge">依頼書に必要</em>` : ""}${lotNote(ph.twist, i)}</div>
             ${appraiseControl(k, i, sealed)}
             ${pick === i ? `<span class="pick-mark">${sealed ? `${uiIcon("seal")}${state.amount}枚で封` : "✔ これにする"}</span>` : ""}
           </div>`,
@@ -596,6 +639,10 @@ function renderRoom() {
           </div>`;
         })
         .join("")}</div>
+      ${room.commissions
+        .filter((c) => c.round === ph.round)
+        .map((c) => `<p class="commission-done">🎉 依頼書「${esc(c.name)}」を${c.winners.map((id) => (id === mine ? "あなた" : esc(nameOf(id)))).join("と")}が達成!<b>+${c.points}点</b></p>`)
+        .join("")}
       <p class="my-result">${mySummary || (passedIds.includes(mine) ? "今回は見送りました" : "今回は競り負けました(金貨は払いません)")}</p>
       ${passedIds.length ? `<p class="passers">見送り: ${passedIds.map((id) => (id === mine ? "あなた" : esc(nameOf(id)))).join("、")}</p>` : ""}
       <div class="actions"><button class="ready-btn primary"${room.readyIds.includes(state.playerId ?? "") ? " disabled" : ""}>次へ</button></div>
@@ -611,8 +658,8 @@ function renderRoom() {
           ${i === 0 ? `<span class="trophy">🏆</span>` : `<span class="rank-no">${i + 1}</span>`}
           <div class="score-main">
             <div class="score-head"><b>${esc(s.name)}${s.playerId === state.playerId ? "(あなた)" : ""}</b><b class="score">${s.score}点</b></div>
-            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
-            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
+            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.commissionPoints, "commissions")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
+            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot commissions"></i>依頼書 ${s.commissionPoints} <i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
             <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => icon(k)).join("") : "なし"}</div>
           </div>
         </div>`;

@@ -18,6 +18,7 @@ export async function run() {
     await p.click(".start");
     await p.waitForSelector(".intro");
     check((await p.$$(".my-orders .order")).length === 2, "注文書が2枚見える");
+    check((await p.$$(".my-orders .commission")).length === 3, "みんなの依頼書が3枚見える");
     check((await p.$$(".my-orders .need")).length >= 4, "注文書に必要な品が1つずつ枠で見える");
     // 遊び方はいつでも開いて閉じられる
     await p.click(".help-btn");
