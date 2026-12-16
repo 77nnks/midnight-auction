@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BANTO_ID, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
+import { BANTO_ID, GRAND_BONUS, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
 import { DEFAULT_RULES, Game, pickHint, resolveLots, validateBid, type GameIO } from "../src/game/game";
 import { COMMISSION_PAIRS, ORDER_POOL, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
@@ -366,6 +366,30 @@ describe("贋作と鑑定", () => {
   });
 });
 
+describe("最後の大競り", () => {
+  it("最終ラウンドは大競りで1品だけ。落札した人は結末で+5点(趣向を切ると無い)", () => {
+    const g = setup(3);
+    g.send(g.ids[0], { t: "start" });
+    for (const id of g.ids) g.send(id, { t: "ready" });
+    for (let r = 1; r <= DEFAULT_RULES.rounds; r++) {
+      const ph = g.phase();
+      if (ph.kind !== "bidding") throw new Error("入札中のはず");
+      expect(ph.twist === "grand").toBe(r === DEFAULT_RULES.rounds);
+      expect(ph.lots).toHaveLength(r === DEFAULT_RULES.rounds ? 1 : 3);
+      // 大競りは P2 が3枚、P1 が2枚 → P2 が落札
+      g.send(g.ids[0], { t: "bid", round: r, lot: 0, amount: r === DEFAULT_RULES.rounds ? 2 : 1 });
+      g.send(g.ids[1], { t: "bid", round: r, lot: r === DEFAULT_RULES.rounds ? 0 : null, amount: 3 });
+      g.send(g.ids[2], { t: "bid", round: r, lot: null, amount: 0 });
+      for (const id of g.ids) g.send(id, { t: "ready" });
+    }
+    const scores = g.last(g.ids[0], "finale")!.result.scores;
+    const of = (id: string) => scores.find((s) => s.playerId === id)!;
+    expect(of(g.ids[1]).grandPoints).toBe(GRAND_BONUS);
+    expect(of(g.ids[0]).grandPoints).toBe(0);
+    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints);
+  });
+});
+
 describe("注文書の手がかり", () => {
   it("開幕で、各自の注文書に書かれた品の種類が1つずつ全員に公開される(待合室では無い)", () => {
     const g = setup(3);
@@ -430,7 +454,7 @@ describe("みんなの依頼書", () => {
     expect(pts(g.ids[0]).commissionPoints).toBeGreaterThanOrEqual(target.points);
     expect(pts(g.ids[1]).commissionPoints).toBeGreaterThanOrEqual(target.points);
     expect(pts(g.ids[2]).commissionPoints).toBe(0);
-    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints);
+    for (const s of scores) expect(s.score).toBe(s.orderPoints + s.leftoverItems + Math.floor(s.coins / 3) + s.commissionPoints + s.grandPoints);
     expect(COMMISSION_PAIRS.length).toBeGreaterThanOrEqual(4);
   });
 });

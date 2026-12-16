@@ -34,6 +34,8 @@ export async function run() {
       await A.waitForSelector(".bidding");
       if (r === 1) {
         check((await A.textContent(".bidding .twist")).includes("静かな夜"), "第1ラウンドの趣向は静かな夜");
+      } else if (r === 8) {
+        check((await A.textContent(".bidding .twist")).includes("大競り") && (await A.$$(".bidding .lot")).length === 1, "最終ラウンドは大競りで1品だけ");
       } else {
         check((await A.$(".bidding .twist")) !== null, `第${r}ラウンドの趣向が出る`);
       }
@@ -56,7 +58,7 @@ export async function run() {
       }
       // 第1ラウンドは同じ品に入って A が競り勝つ。以降は別々の品
       await bidAndSeal(A, 0, r === 1 ? 3 : 1);
-      await bidAndSeal(B, r === 1 ? 0 : 1, r === 1 ? 2 : 1);
+      await bidAndSeal(B, r === 1 || r === 8 ? 0 : 1, r === 1 ? 2 : 1);
       await A.waitForSelector(".reveal");
       await B.waitForSelector(".reveal");
       if (r === 1) {

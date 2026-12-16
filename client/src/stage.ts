@@ -231,6 +231,9 @@ export function createStage(container: HTMLElement): Stage | null {
     targets = items.map(() => ({ y: 1.55, glow: false }));
   };
 
+  /** 品の数に応じた台座の位置(大競りの1品は真ん中の台に置く) */
+  const slot = (i: number, n: number) => (n === 1 ? 1 : i);
+
   const place = (i: number, it: THREE.Object3D, y: number) => {
     it.position.y = y;
     pedestals[i].add(it);
@@ -240,18 +243,20 @@ export function createStage(container: HTMLElement): Stage | null {
   return {
     showLots(lots) {
       clear();
-      lots.forEach((k, i) => place(i, k ? makeItem(k, quality) : makeVeiled(), 3.2)); // 上から降りてくる
-      targets = lots.map(() => ({ y: 1.55, glow: false }));
+      lots.forEach((k, i) => place(slot(i, lots.length), k ? makeItem(k, quality) : makeVeiled(), 3.2)); // 上から降りてくる
+      targets = items.map(() => ({ y: 1.55, glow: false }));
     },
     showReveal(lots, sold) {
       // 覆いの品(や、途中から開いた画面で並んでいない品)を中身に置き換える
       lots.forEach((k, i) => {
-        if (items[i]?.userData.kind === k) return;
-        const old = items[i];
-        if (old) pedestals[i].remove(old);
-        place(i, makeItem(k, quality), old?.position.y ?? 1.55);
+        const at = slot(i, lots.length);
+        if (items[at]?.userData.kind === k) return;
+        const old = items[at];
+        if (old) pedestals[at].remove(old);
+        place(at, makeItem(k, quality), old?.position.y ?? 1.55);
       });
-      targets = sold.map((s) => ({ y: s ? 1.9 : 1.2, glow: s }));
+      targets = items.map(() => ({ y: 1.55, glow: false }));
+      sold.forEach((s, i) => (targets[slot(i, lots.length)] = { y: s ? 1.9 : 1.2, glow: s }));
     },
     clear,
     setPeople(people) {

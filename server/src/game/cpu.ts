@@ -2,6 +2,7 @@
 // 自分の注文書・持ち物・金貨と、公開情報(出品・山の残り・ほかの人の持ち物)だけを見て入札する。
 // 入札の決め方(decideBid)は乱数を渡せば結果が決まる形にして、テストできるようにしている。
 import {
+  GRAND_BONUS,
   ITEM_KINDS,
   type ClientMsg,
   type Commission,
@@ -56,6 +57,19 @@ export function itemValues(v: BidView): number[] {
   const have = countItems(v.me.items.filter((_, i) => !v.fakeItems?.[i]));
   const known = v.lots.filter((k): k is ItemKind => k !== null);
   const onTable = countItems(known);
+  // まだ誰も達成していないみんなの依頼書に要る品(贋作も種類として数える)
+  const shape = countItems(v.me.items);
+  const commissionValue = (k: ItemKind) => {
+    let value = 0;
+    for (const c of v.commissions ?? []) {
+      if (c.winners.length) continue;
+      const m = missing({ id: c.id, name: c.name, needs: c.needs, points: c.points }, shape);
+      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
+      if (total === 0 || m[k] === 0) continue;
+      value += c.points / total;
+    }
+    return value;
+  };
   const valueOf = (k: ItemKind) => {
     let value = 1;
     for (const o of v.orders) {
@@ -66,20 +80,12 @@ export function itemValues(v: BidView): number[] {
       if (ITEM_KINDS.some((x) => m[x] > v.deckLeft[x] + onTable[x])) continue;
       value += o.points / total;
     }
-    // まだ誰も達成していないみんなの依頼書に要る品(贋作も種類として数える)
-    const shape = countItems(v.me.items);
-    for (const c of v.commissions ?? []) {
-      if (c.winners.length) continue;
-      const m = missing({ id: c.id, name: c.name, needs: c.needs, points: c.points }, shape);
-      const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
-      if (total === 0 || m[k] === 0) continue;
-      value += c.points / total;
-    }
-    return value;
+    return value + commissionValue(k);
   };
   return v.lots.map((k, i) => {
     const check = v.appraised?.find((a) => a.lot === i);
-    if (check?.fake) return 0; // 鑑定で贋作とわかった品には値打ちがない
+    // 鑑定で贋作とわかった品は注文書にも余り物にもならないが、依頼書は種類だけで達成できる
+    if (check?.fake && k !== null) return commissionValue(k);
     if (k !== null) return valueOf(k);
     // 覆いの品: 山に残っている品の割合で見込む
     const total = ITEM_KINDS.reduce((s, x) => s + v.deckLeft[x], 0);
@@ -115,6 +121,7 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   const values = itemValues(v).map((val, i) => {
     if (level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i)) val = Math.max(1, val * 0.85);
     if (level !== "novice" && v.twist === "centerpiece" && i === CENTERPIECE_LOT && val > 0) val *= 1.6; // 2点もらえる
+    if (v.twist === "grand" && val > 0) val += GRAND_BONUS; // 最後の大競りは落札で点がもらえる
     return val;
   });
   const roundsLeft = v.totalRounds - v.round + 1;

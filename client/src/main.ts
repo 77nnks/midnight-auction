@@ -493,7 +493,7 @@ function stepsHtml(): string {
 }
 
 function rulePages(): { label: string; body: string }[] {
-  const twists = (["centerpiece", "veiled", "patron"] as const).map(
+  const twists = (["centerpiece", "veiled", "patron", "grand"] as const).map(
     (k) => `<figure class="rule-card"><img src="${HOWTO[k].img}" alt=""><figcaption><b>${HOWTO[k].title}</b><span>${HOWTO[k].goal}</span></figcaption></figure>`,
   );
   return [
@@ -503,6 +503,7 @@ function rulePages(): { label: string; body: string }[] {
       body: `<div class="score-rule">
         <div>${uiIcon("scroll")}<b>そろった注文書</b><span>書かれた点</span></div>
         <div>👀<b>達成した依頼書</b><span>+5〜8点</span></div>
+        <div>👑<b>最後の大競り</b><span>+5点</span></div>
         <div><span class="icons">${icon("watch")}${icon("mask")}</span><b>余った品</b><span>1つ1点</span></div>
         <div>${uiIcon("coin")}<b>残った金貨</b><span>3枚で1点</span></div>
       </div>`,
@@ -524,7 +525,7 @@ function rulePages(): { label: string; body: string }[] {
         <figure class="rule-card"><img src="/art/fake.png" alt=""><figcaption><b>贋作</b><span>0点。各種類に1点ずつ</span></figcaption></figure></div>
         <p class="page-note">${uiIcon("loupe")}「鑑定する」で真贋が自分にだけわかる(1試合3回)</p>`,
     },
-    { label: "趣向", body: `<div class="rule-cards">${twists.join("")}</div><p class="page-note">2回目から、毎回1つ。その夜だけきまりが変わる</p>` },
+    { label: "趣向", body: `<div class="rule-cards">${twists.join("")}</div><p class="page-note">2回目から、毎回1つ。その夜だけきまりが変わる。最終回は必ず大競り</p>` },
   ];
 }
 
@@ -577,7 +578,7 @@ function renderRoom() {
       ${twistBanner(ph.twist)}
       ${firstHowTo(["bid", ph.twist === "quiet" ? null : ph.twist, "appraise"])}
       <p class="bid-goal"><b>① 欲しい品を1つ選ぶ</b><span>②</span><b>${uiIcon("coin")}金貨を決めて封</b></p>
-      <div class="lots">${ph.lots
+      <div class="lots${ph.lots.length === 1 ? " single" : ""}">${ph.lots
         .map(
           (k, i) => `<div class="lot pickable${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}${pick === i ? " selected" : ""}${sealed ? " locked" : ""}" data-i="${i}" role="button" tabindex="0" aria-pressed="${pick === i}">
             <div class="lot-head">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></div>
@@ -622,7 +623,7 @@ function renderRoom() {
       <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド 公開</h2><span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
       ${twistBanner(ph.twist)}
       ${firstHowTo([gotFake ? "fake" : null, r.tied.some(Boolean) ? "tie" : null])}
-      <div class="lot-results">${ph.lots
+      <div class="lot-results${ph.lots.length === 1 ? " single" : ""}">${ph.lots
         .map((k, i) => {
           const w = r.winners[i];
           const cls = w === mine ? "mine" : w ? "sold" : "passed";
@@ -665,8 +666,8 @@ function renderRoom() {
           ${i === 0 ? `<span class="trophy">🏆</span>` : `<span class="rank-no">${i + 1}</span>`}
           <div class="score-main">
             <div class="score-head"><b>${esc(s.name)}${s.playerId === state.playerId ? "(あなた)" : ""}</b><b class="score">${s.score}点</b></div>
-            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.commissionPoints, "commissions")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
-            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot commissions"></i>依頼書 ${s.commissionPoints} <i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
+            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.commissionPoints, "commissions")}${seg(s.grandPoints, "grand")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
+            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot commissions"></i>依頼書 ${s.commissionPoints} ${s.grandPoints ? `<i class="dot grand"></i>大競り ${s.grandPoints} ` : ""}<i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
             <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => icon(k)).join("") : "なし"}</div>
           </div>
         </div>`;
@@ -812,6 +813,7 @@ function rivalBadge(room: Room, k: ItemKind): string {
 function lotNote(twist: TwistKind, i: number): string {
   if (twist === "centerpiece" && i === 0) return `<em class="lot-note">⭐ 目玉: 2点もらえる</em>`;
   if (twist === "veiled" && i === 2) return `<em class="lot-note">🎁 覆いの品</em>`;
+  if (twist === "grand") return `<em class="lot-note">👑 大競り: 落札で+5点</em>`;
   return "";
 }
 

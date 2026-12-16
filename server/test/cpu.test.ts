@@ -24,6 +24,17 @@ function view(over: Partial<BidView> = {}): BidView {
   };
 }
 
+describe("CPU の大競り", () => {
+  it("最後の大競りでは、注文書に要らない品でも見送らずに金貨を使う", () => {
+    const v = view({ lots: ["mask"], twist: "grand", round: 8, totalRounds: 8 });
+    for (const level of ["dealer", "expert"] as CpuLevel[]) {
+      const b = decideBid(v, level, seededRng(3));
+      expect(b.lot).toBe(0);
+      expect(b.amount).toBeGreaterThan(1);
+    }
+  });
+});
+
 describe("CPU の読み", () => {
   it("ほかの人の注文書の手がかりは、相手が集めている品として数える", () => {
     expect(rivalsCollect([player("a", 10, [], "perfume")]).has("perfume")).toBe(true);
@@ -38,6 +49,12 @@ describe("CPU の品の値打ち", () => {
     expect(mask).toBeCloseTo(1 + 5 / 2);
     const [, maskDone] = itemValues(view({ commissions: [{ ...c, winners: ["a"], round: 1 }] }));
     expect(maskDone).toBe(1);
+  });
+  it("鑑定で贋作とわかった品でも、依頼書の分の値打ちは残る", () => {
+    const c = { id: "dancer", name: "踊り子の楽屋", needs: { mask: 1, perfume: 1 }, points: 5, winners: [] as string[], round: null };
+    const [, fakeMask, fakePortrait] = itemValues(view({ commissions: [c], appraised: [{ lot: 1, fake: true }, { lot: 2, fake: true }] }));
+    expect(fakeMask).toBeCloseTo(5 / 2);
+    expect(fakePortrait).toBe(0);
   });
   it("注文書に要る品ほど高く、要らない品は1点(余り物)", () => {
     const [watch, mask, portrait] = itemValues(view());
