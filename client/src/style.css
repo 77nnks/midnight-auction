@@ -36,9 +36,10 @@ button:disabled { opacity: 0.45; cursor: default; }
 .icon { width: 28px; height: 28px; object-fit: contain; vertical-align: middle; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
 
 /* タイトル */
-.title { margin-top: 3vh; max-width: 980px; display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; padding: 0; overflow: hidden; flex-shrink: 0; }
-.title.guide { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; max-width: 900px; }
-.title-hero { position: relative; min-height: 460px; display: flex; align-items: flex-end; }
+/* タイトルの中のどの画面(メニュー・みんなで・1人で・はじめての方へ)でも枠の大きさを同じにする */
+.title { margin-top: 3vh; max-width: 980px; height: 520px; max-height: calc(100vh - 3vh - 20px); display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; padding: 0; overflow: hidden; flex-shrink: 0; }
+.title.guide { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 16px 20px; overflow-y: auto; }
+.title-hero { position: relative; min-height: 0; display: flex; align-items: flex-end; }
 .title-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .title-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(18, 12, 24, 0.1) 30%, rgba(18, 12, 24, 0.95)), linear-gradient(90deg, transparent 70%, rgba(18, 12, 24, 0.9)); }
 .title-words { position: relative; z-index: 1; padding: 20px 22px; }
@@ -46,7 +47,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .title-words h1 { font-size: 52px; }
 .title-tags { display: flex; gap: 6px; margin: 10px 0 0; }
 .title-tags span { border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; font-size: 12px; background: rgba(0, 0, 0, 0.35); }
-.title-side { display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px 0; }
+.title-side { display: flex; flex-direction: column; gap: 12px; padding: 18px 18px 14px 0; min-height: 0; overflow-y: auto; }
 .name-row { display: flex; flex-direction: column; gap: 4px; color: var(--muted); font-size: 13px; }
 .name-row input { flex: 1; min-width: 0; }
 .dice { padding: 4px 10px; }
@@ -79,7 +80,7 @@ button.back { align-self: flex-start; background: transparent; border-color: tra
 .guide-no { position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%; background: var(--gold-strong); color: #2a1a08; font-weight: bold; display: grid; place-items: center; }
 .guide-foot { display: flex; gap: 10px; justify-content: center; }
 @media (max-width: 860px) {
-  .title { grid-template-columns: 1fr; }
+  .title { grid-template-columns: 1fr; height: auto; max-height: none; }
   .title-hero { min-height: 220px; }
   .title-side { padding: 0 18px 14px; }
   .guide-cards { grid-template-columns: repeat(2, 1fr); }
