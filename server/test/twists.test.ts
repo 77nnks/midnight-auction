@@ -33,6 +33,20 @@ describe("趣向の並び", () => {
   });
 });
 
+describe("払った金貨の分け前", () => {
+  it("落札者が払った金貨は、その品で競り負けた人で等分する(端数と1人だけの品は市場へ)", () => {
+    const r = settle("quiet", { a: [7, 0], b: [3, 0], c: [2, 0], d: [0, 4] });
+    expect(r.paid).toMatchObject({ a: 7, d: 4 });
+    expect(r.shares).toEqual({ a: 0, b: 3, c: 3, d: 0 }); // 7枚を2人で → 3枚ずつ
+  });
+  it("同額で流れた品は誰も払わず、分け前も無い。番頭は分け前をもらわない", () => {
+    const r = settle("quiet", { a: [3, 0], b: [3, 0] });
+    expect(r.shares).toEqual({ a: 0, b: 0 });
+    const withBanto = settleRound({ twist: "quiet", lots: ["watch"], bids: { a: [5], banto: [2] }, playerIds: ["a"], drawExtra: () => null });
+    expect(withBanto.shares).toEqual({ a: 0 });
+  });
+});
+
 describe("趣向ごとの精算", () => {
   it("静かな夜: 最高額の人が自分の額を払う。同額は流れて誰も払わない", () => {
     const r = settle("quiet", { a: [3, 2, 0], b: [1, 2, 0] });

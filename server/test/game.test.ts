@@ -135,7 +135,7 @@ describe("1試合の進行", () => {
     expect(JSON.stringify(g.last(g.ids[0], "room"))).not.toContain(orders[1][0]);
   });
 
-  it("全員が封をすると時間を待たずに公開し、落札者が払って品を得る。毎ラウンド金貨+2", () => {
+  it("全員が封をすると時間を待たずに公開し、落札者が払って品を得る。払った金貨は競り負けた人に入る。毎ラウンド金貨+2", () => {
     const g = setup(3);
     g.send(g.ids[0], { t: "start" });
     g.advance(DEFAULT_RULES.introMs);
@@ -144,14 +144,15 @@ describe("1試合の進行", () => {
     if (ph.kind !== "bidding") return;
     g.send(g.ids[0], { t: "bid", round: 1, lot: 0, amount: 5 });
     expect(g.last(g.ids[0], "room")!.sealedIds).toEqual([g.ids[0]]);
-    g.send(g.ids[1], { t: "bid", round: 1, lot: 0, amount: 3 }); // 1品目で競り負ける(払わない)
+    g.send(g.ids[1], { t: "bid", round: 1, lot: 0, amount: 3 }); // 1品目で競り負ける(払わず、落札者の5枚をもらう)
     g.send(g.ids[2], { t: "bid", round: 1, lot: 2, amount: 1 }); // 3品目は1人だけなので言い値で買える
     const rv = g.phase();
     expect(rv.kind).toBe("reveal");
     if (rv.kind !== "reveal") return;
     expect(rv.result.winners).toEqual([g.ids[0], null, g.ids[2]]);
     const players = g.last(g.ids[0], "room")!.players;
-    expect(players.map((p) => p.coins)).toEqual([15 - 5 + 2, 15 + 2, 15 - 1 + 2]);
+    expect(players.map((p) => p.coins)).toEqual([15 - 5 + 2, 15 + 5 + 2, 15 - 1 + 2]);
+    expect(rv.result.shares).toEqual({ [g.ids[0]]: 0, [g.ids[1]]: 5, [g.ids[2]]: 0 });
     expect(players[0].items).toEqual([ph.lots[0]]);
     expect(players[1].items).toEqual([]);
     // 公開の入札額は、選んだ品だけに額が入る
