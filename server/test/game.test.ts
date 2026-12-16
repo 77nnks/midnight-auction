@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BANTO_ID, ITEM_KINDS, type ClientMsg, type ItemKind, type ServerMsg } from "../../shared/src/protocol";
-import { DEFAULT_RULES, Game, resolveLots, validateBid, type GameIO } from "../src/game/game";
+import { DEFAULT_RULES, Game, pickHint, resolveLots, validateBid, type GameIO } from "../src/game/game";
 import { COMMISSION_PAIRS, ORDER_POOL, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand } from "../src/game/orders";
 import { seededRng } from "../src/game/rng";
 
@@ -363,6 +363,25 @@ describe("贋作と鑑定", () => {
     const items = room.players.find((p) => p.id === g.ids[0])!.items;
     expect(p1.fakes).toEqual(items.filter((_, i) => secret.fakeItems[i]));
     expect(p1.score).toBe(scoreHand(p1.orders, items.filter((_, i) => !secret.fakeItems[i]), p1.coins).score);
+  });
+});
+
+describe("注文書の手がかり", () => {
+  it("開幕で、各自の注文書に書かれた品の種類が1つずつ全員に公開される(待合室では無い)", () => {
+    const g = setup(3);
+    expect(g.last(g.ids[0], "room")!.players.every((p) => p.hint === null)).toBe(true);
+    g.send(g.ids[0], { t: "start" });
+    const players = g.last(g.ids[2], "room")!.players;
+    g.ids.forEach((id, i) => {
+      const kinds = g.last(id, "orders")!.orders.flatMap((o) => Object.keys(o.needs));
+      expect(kinds).toContain(players[i].hint);
+    });
+    g.send(g.ids[0], { t: "ready" });
+  });
+  it("手がかりは注文書の種類から選ぶ", () => {
+    const orders = [ORDER_POOL.find((o) => o.id === "collector")!];
+    for (let seed = 1; seed <= 10; seed++) expect(pickHint(seededRng(seed), orders)).toBe("portrait");
+    expect(pickHint(seededRng(1), [])).toBeNull();
   });
 });
 

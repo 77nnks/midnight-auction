@@ -406,13 +406,12 @@ function playersBar(room: Room): string {
             : "";
       return `<div class="player${p.id === state.playerId ? " me" : ""}${p.connected ? "" : " off"}">
         <div class="player-head"><b>${p.isHost ? "👑 " : ""}${esc(p.name)}${p.id === state.playerId ? "(あなた)" : ""}</b>${status}</div>
-        <div class="player-body"><span class="coins" title="持っている金貨">${uiIcon("coin")}${p.coins}</span>${itemChips(p)}</div>
+        <div class="player-body"><span class="coins" title="持っている金貨">${uiIcon("coin")}${p.coins}</span>${p.hint ? `<span class="hint-chip" title="注文書の手がかり: ${ITEM_LABEL[p.hint]}を集めている(全員に公開)">ねらい${icon(p.hint)}</span>` : ""}${itemChips(p)}</div>
       </div>`;
     })
     .join("")}</div>`;
 }
 
-/** 自分の注文書と、そろい具合。重なる品は先の注文書から順に割り当てて見せる(得点の計算は結末でいちばん得な組み合わせを選ぶ) */
 /** みんなの依頼書ごとの、自分のそろい具合(贋作も種類として数える) */
 function commissionProgress(c: Commission): { k: ItemKind; got: boolean }[] {
   const me = state.room?.players.find((p) => p.id === state.playerId);
@@ -448,6 +447,7 @@ function commissionsPanel(): string {
   return `<h3>${uiIcon("scroll")}みんなの依頼書 <small>👀全員に見える</small></h3>${rows.join("")}`;
 }
 
+/** 自分の注文書と、そろい具合。重なる品は先の注文書から順に割り当てて見せる(得点の計算は結末でいちばん得な組み合わせを選ぶ) */
 function ordersPanel(): string {
   if (!state.orders.length) return "";
   const rows = orderProgress().map(({ order: o, parts }) => {
@@ -463,7 +463,9 @@ function ordersPanel(): string {
       <div class="order-state">${done ? "✔ そろった!" : `あと${missing}点`}</div>
     </div>`;
   });
+  const myHint = state.room?.players.find((p) => p.id === state.playerId)?.hint;
   return `<div class="my-orders">${commissionsPanel()}<h3>${uiIcon("scroll")}あなたの注文書 <small>🔒自分だけ</small></h3>${rows.join("")}
+    ${myHint ? `<p class="my-hint">👀 みんなに見えている手がかり: ${icon(myHint)}${ITEM_LABEL[myHint]}</p>` : ""}
     <p class="score-hint" title="得点 = そろった注文書の点 + 達成した依頼書の点 + 余った品1つ1点 + 金貨3枚で1点">${uiIcon("scroll")}の点 + 余った品×1 + ${uiIcon("coin")}3枚=1点</p></div>`;
 }
 
@@ -510,6 +512,11 @@ function rulePages(): { label: string; body: string }[] {
       body: `<div class="rule-pair"><figure class="rule-card wide"><img src="/art/commission.jpg" alt=""><figcaption><b>みんなの依頼書</b><span>全員に見える3枚。書かれた種類を最初にそろえた人が +5〜8点</span></figcaption></figure>
         ${(state.room?.commissions ?? []).length ? `<div class="commission-list">${state.room!.commissions.map((c) => `<div class="commission"><div class="order-head"><b>${esc(c.name)}</b><span class="pts">+${c.points}点</span></div><div class="order-needs">${(Object.keys(c.needs) as ItemKind[]).map((k) => `<span class="need got">${icon(k)}</span>`).join("")}</div></div>`).join("")}</div>` : ""}</div>
         <p class="page-note">同じラウンドにそろえば全員もらえる ・ 贋作でも種類がそろえばよい ・ 品は手元に残る</p>`,
+    },
+    {
+      label: "手がかり",
+      body: `<div class="rule-pair"><figure class="rule-card"><img src="/art/step-orders.jpg" alt=""><figcaption><b>注文書の手がかり</b><span>各自の注文書の品が1種類だけ、全員に見える</span></figcaption></figure></div>
+        <p class="page-note">上の名札の「ねらい」が手がかり ・ 相手の本命に競りかけるか、避けて安く買うか</p>`,
     },
     {
       label: "贋作",
@@ -574,7 +581,7 @@ function renderRoom() {
         .map(
           (k, i) => `<div class="lot pickable${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}${pick === i ? " selected" : ""}${sealed ? " locked" : ""}" data-i="${i}" role="button" tabindex="0" aria-pressed="${pick === i}">
             <div class="lot-head">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></div>
-            <div class="badges">${k && needed.has(k) ? `<em class="need-badge">注文書に必要</em>` : ""}${k && forCommission.has(k) ? `<em class="need-badge commission-badge">依頼書に必要</em>` : ""}${lotNote(ph.twist, i)}</div>
+            <div class="badges">${k && needed.has(k) ? `<em class="need-badge">注文書に必要</em>` : ""}${k && forCommission.has(k) ? `<em class="need-badge commission-badge">依頼書に必要</em>` : ""}${k ? rivalBadge(room, k) : ""}${lotNote(ph.twist, i)}</div>
             ${appraiseControl(k, i, sealed)}
             ${pick === i ? `<span class="pick-mark">${sealed ? `${uiIcon("seal")}${state.amount}枚で封` : "✔ これにする"}</span>` : ""}
           </div>`,
@@ -793,6 +800,12 @@ function appraiseControl(kind: ItemKind | null, i: number, sealed: boolean): str
   if (done) return `<span class="appraisal-result ${done.fake ? "fake" : "real"}">${done.fake ? "鑑定: 贋作(点にならない)" : "鑑定: 真作"}</span>`;
   if (!kind || sealed || (state.secret?.appraisalsLeft ?? 0) <= 0) return "";
   return `<button class="appraise" data-i="${i}" type="button">${uiIcon("loupe")}鑑定する</button>`;
+}
+
+/** ほかの人の注文書の手がかりと同じ品に「〇〇のねらい」と付ける(競りになりやすい) */
+function rivalBadge(room: Room, k: ItemKind): string {
+  const who = room.players.filter((p) => p.id !== state.playerId && p.hint === k);
+  return who.length ? `<em class="rival-badge">${who.map((p) => esc(p.name)).join("・")}のねらい</em>` : "";
 }
 
 /** 趣向がかかる品に付ける小さな印 */

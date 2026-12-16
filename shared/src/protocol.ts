@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -77,6 +77,8 @@ export interface PlayerInfo {
   isHost: boolean;
   coins: number; // 持っている金貨(公開情報)
   items: ItemKind[]; // 落札した品(公開情報)
+  /** 注文書の手がかり: 本人の注文書に書かれた品の種類のうち1つを、開幕で全員に公開する(待合室では null) */
+  hint: ItemKind | null;
 }
 
 /** 1ラウンドの公開結果 */

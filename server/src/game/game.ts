@@ -66,6 +66,7 @@ interface Player {
   items: ItemKind[];
   fakes: boolean[]; // items と同じ並びで、贋作かどうか(本人にだけ送る)
   orders: Order[];
+  hint: ItemKind | null; // 注文書の手がかり(全員に公開)
   appraisalsLeft: number;
   appraised: { lot: number; fake: boolean }[]; // 今のラウンドで鑑定した品
 }
@@ -89,6 +90,12 @@ export function validateBid(lot: unknown, amount: unknown, lotCount: number, coi
   if (!Number.isInteger(amount) || (amount as number) < 1) return "金貨は1枚以上にしてください";
   if ((amount as number) > coins) return `持っている金貨(${coins}枚)を超えています`;
   return null;
+}
+
+/** 注文書の手がかり: 本人の注文書に書かれた品の種類から1つ選ぶ */
+export function pickHint(rng: Rng, orders: readonly Order[]): ItemKind | null {
+  const kinds = [...new Set(orders.flatMap((o) => Object.keys(o.needs) as ItemKind[]))];
+  return kinds.length ? kinds[randInt(rng, 0, kinds.length - 1)] : null;
 }
 
 /** 1品への札を、品ごとの入札額の並びにする(見送りは全部0) */
@@ -127,7 +134,7 @@ export class Game {
     if (this.phase.kind !== "lobby") return { error: "この部屋はもう始まっています" };
     if (this.players.length >= MAX_PLAYERS) return { error: `この部屋は満員です(${MAX_PLAYERS}人まで)` };
     const clean = name.trim().slice(0, 12) || "古物商";
-    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], appraisalsLeft: 0, appraised: [] };
+    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], hint: null, appraisalsLeft: 0, appraised: [] };
     this.players.push(p);
     this.broadcastRoom();
     return p.id;
@@ -206,6 +213,7 @@ export class Game {
       p.items = [];
       p.fakes = [];
       p.orders = hands[i];
+      p.hint = pickHint(rng, p.orders);
       p.appraisalsLeft = this.rules.appraisals;
       p.appraised = [];
       this.io.send(p.id, { t: "orders", orders: p.orders });
@@ -365,6 +373,7 @@ export class Game {
       p.items = [];
       p.fakes = [];
       p.orders = [];
+      p.hint = null;
       p.appraisalsLeft = 0;
       p.appraised = [];
     }
@@ -384,6 +393,7 @@ export class Game {
       isHost: p === host,
       coins: p.coins,
       items: p.items,
+      hint: p.hint,
     }));
     // 覆いの品は公開まで山に残っている扱いにする(残り数から中身がわからないように)
     const hidden = this.phase.kind === "bidding" && this.phase.twist === "veiled" ? [this.lots[VEILED_LOT]] : [];
