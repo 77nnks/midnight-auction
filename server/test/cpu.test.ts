@@ -7,7 +7,7 @@ import { seededRng } from "../src/game/rng";
 import { startSolo } from "../src/game/solo";
 
 const order = (id: string) => ORDER_POOL.find((o) => o.id === id)!;
-const player = (id: string, coins: number, items: ItemKind[] = [], hint: ItemKind | null = null): PlayerInfo => ({ id, name: id, connected: true, isHost: false, coins, items, hint });
+const player = (id: string, coins: number, items: ItemKind[] = [], hint: ItemKind | null = null): PlayerInfo => ({ id, name: id, connected: true, isHost: false, coins, items, hint, ability: null });
 const fullDeck = { watch: 5, mask: 5, candle: 5, jewelbox: 5, portrait: 5, perfume: 5 };
 
 function view(over: Partial<BidView> = {}): BidView {

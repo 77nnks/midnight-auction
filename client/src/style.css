@@ -320,3 +320,13 @@ td.win { color: #120d18; background: var(--gold); font-weight: bold; }
 .seg.grand, .dot.grand { background: #f08a5d; }
 /* 最後の大競りの1品は真ん中に大きめに置く */
 .lots.single, .lot-results.single { grid-template-columns: minmax(0, 340px); justify-content: center; }
+/* 古物商ごとの特技(全員に公開) */
+.ability-chip { font-size: 11px; color: #d8c3f0; border: 1px solid #8a6aa8; border-radius: 999px; padding: 0 6px; background: rgba(138, 106, 168, 0.2); margin-left: auto; margin-right: 4px; white-space: nowrap; }
+.my-ability { margin: 0; font-size: 12px; color: #d8c3f0; }
+.ability-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.ability-card { display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.ability-card.mine { border-color: var(--gold-strong); background: rgba(242, 193, 78, 0.14); }
+.ability-icon { grid-row: span 2; font-size: 28px; }
+.ability-card b { color: var(--gold); }
+.ability-card span:last-child { font-size: 13px; color: var(--muted); }
+.seg.ability, .dot.ability { background: #b08ad8; }

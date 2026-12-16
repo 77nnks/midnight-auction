@@ -1,6 +1,6 @@
 // 画面の切り替えと各画面。操作はすべて DOM、3D の舞台(stage.ts)は後ろで見せるだけ。
 import "./style.css";
-import { BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type Commission, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
+import { ABILITY_INFO, ABILITY_KINDS, BANTO_ID, ITEM_KINDS, ITEM_LABEL, TWIST_INFO, type TwistKind, type ClientMsg, type Commission, type FinaleResult, type ItemKind, type Order, type ServerMsg } from "../../shared/src/protocol";
 import { APP_BUILD, Connection, createRoom, forgetLastRoom, getServerUrl, lastRoom, prepareRejoin, setServerUrl } from "./net";
 import { getQuality, setQuality, type Quality } from "./prefs";
 import { createStage, type Mood, type Person } from "./stage";
@@ -405,7 +405,7 @@ function playersBar(room: Room): string {
             ? `<span class="tag done">OK</span>`
             : "";
       return `<div class="player${p.id === state.playerId ? " me" : ""}${p.connected ? "" : " off"}">
-        <div class="player-head"><b>${p.isHost ? "👑 " : ""}${esc(p.name)}${p.id === state.playerId ? "(あなた)" : ""}</b>${status}</div>
+        <div class="player-head"><b>${p.isHost ? "👑 " : ""}${esc(p.name)}${p.id === state.playerId ? "(あなた)" : ""}</b>${p.ability ? `<span class="ability-chip" title="特技 ${ABILITY_INFO[p.ability].name}: ${ABILITY_INFO[p.ability].text}">${ABILITY_INFO[p.ability].icon}${ABILITY_INFO[p.ability].name}</span>` : ""}${status}</div>
         <div class="player-body"><span class="coins" title="持っている金貨">${uiIcon("coin")}${p.coins}</span>${p.hint ? `<span class="hint-chip" title="注文書の手がかり: ${ITEM_LABEL[p.hint]}を集めている(全員に公開)">ねらい${icon(p.hint)}</span>` : ""}${itemChips(p)}</div>
       </div>`;
     })
@@ -464,7 +464,9 @@ function ordersPanel(): string {
     </div>`;
   });
   const myHint = state.room?.players.find((p) => p.id === state.playerId)?.hint;
+  const myAbility = state.room?.players.find((p) => p.id === state.playerId)?.ability;
   return `<div class="my-orders">${commissionsPanel()}<h3>${uiIcon("scroll")}あなたの注文書 <small>🔒自分だけ</small></h3>${rows.join("")}
+    ${myAbility ? `<p class="my-ability">${ABILITY_INFO[myAbility].icon}あなたの特技 <b>${ABILITY_INFO[myAbility].name}</b>: ${ABILITY_INFO[myAbility].text}</p>` : ""}
     ${myHint ? `<p class="my-hint">👀 みんなに見えている手がかり: ${icon(myHint)}${ITEM_LABEL[myHint]}</p>` : ""}
     <p class="score-hint" title="得点 = そろった注文書の点 + 達成した依頼書の点 + 余った品1つ1点 + 金貨3枚で1点">${uiIcon("scroll")}の点 + 余った品×1 + ${uiIcon("coin")}3枚=1点</p></div>`;
 }
@@ -518,6 +520,14 @@ function rulePages(): { label: string; body: string }[] {
       label: "手がかり",
       body: `<div class="rule-pair"><figure class="rule-card"><img src="/art/step-orders.jpg" alt=""><figcaption><b>注文書の手がかり</b><span>各自の注文書の品が1種類だけ、全員に見える</span></figcaption></figure></div>
         <p class="page-note">上の名札の「ねらい」が手がかり ・ 相手の本命に競りかけるか、避けて安く買うか</p>`,
+    },
+    {
+      label: "特技",
+      body: `<div class="ability-list">${ABILITY_KINDS.map((k) => {
+        const mine = state.room?.players.find((p) => p.id === state.playerId)?.ability === k;
+        return `<div class="ability-card${mine ? " mine" : ""}"><span class="ability-icon">${ABILITY_INFO[k].icon}</span><b>${ABILITY_INFO[k].name}${mine ? "(あなた)" : ""}</b><span>${ABILITY_INFO[k].text}</span></div>`;
+      }).join("")}</div>
+        <p class="page-note">開幕で1人に1つずつ。だれが何の特技かは名札でわかる</p>`,
     },
     {
       label: "贋作",
@@ -616,6 +626,7 @@ function renderRoom() {
     const mySummary = [
       gained.length ? `<span class="gain">${gained.map((k) => icon(k)).join("")}を手に入れた</span>` : "",
       r.paid[mine] ? `<span class="pay">${uiIcon("coin")}−${r.paid[mine]}</span>` : "",
+      r.refunds[mine] ? `<span class="bonus">値切り ${uiIcon("coin")}+${r.refunds[mine]}</span>` : "",
       r.shares[mine] ? `<span class="bonus">競り負けの分け前 ${uiIcon("coin")}+${r.shares[mine]}</span>` : "",
       r.bonus[mine] ? `<span class="bonus">祝儀 ${uiIcon("coin")}+${r.bonus[mine]}</span>` : "",
       gotFake ? `<span class="fake-note">…でも贋作だった</span>` : "",
@@ -667,8 +678,8 @@ function renderRoom() {
           ${i === 0 ? `<span class="trophy">🏆</span>` : `<span class="rank-no">${i + 1}</span>`}
           <div class="score-main">
             <div class="score-head"><b>${esc(s.name)}${s.playerId === state.playerId ? "(あなた)" : ""}</b><b class="score">${s.score}点</b></div>
-            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.commissionPoints, "commissions")}${seg(s.grandPoints, "grand")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
-            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot commissions"></i>依頼書 ${s.commissionPoints} ${s.grandPoints ? `<i class="dot grand"></i>大競り ${s.grandPoints} ` : ""}<i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
+            <div class="score-bar">${seg(s.orderPoints, "orders")}${seg(s.commissionPoints, "commissions")}${seg(s.grandPoints, "grand")}${seg(s.abilityPoints, "ability")}${seg(s.leftoverItems, "items")}${seg(coinPts, "coins")}</div>
+            <small class="breakdown"><i class="dot orders"></i>注文書 ${s.orderPoints} <i class="dot commissions"></i>依頼書 ${s.commissionPoints} ${s.grandPoints ? `<i class="dot grand"></i>大競り ${s.grandPoints} ` : ""}${s.abilityPoints ? `<i class="dot ability"></i>特技 ${s.abilityPoints} ` : ""}<i class="dot items"></i>余った品 ${s.leftoverItems} <i class="dot coins"></i>金貨 ${coinPts}</small>
             <div class="fakes">贋作: ${s.fakes.length ? s.fakes.map((k) => icon(k)).join("") : "なし"}</div>
           </div>
         </div>`;

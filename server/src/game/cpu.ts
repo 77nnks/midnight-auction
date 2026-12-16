@@ -71,7 +71,7 @@ export function itemValues(v: BidView): number[] {
     return value;
   };
   const valueOf = (k: ItemKind) => {
-    let value = 1;
+    let value = v.me.ability === "collector" ? 2 : 1;
     for (const o of v.orders) {
       const m = missing(o, have);
       const total = ITEM_KINDS.reduce((s, x) => s + m[x], 0);
@@ -118,8 +118,9 @@ export interface CpuBid {
  */
 export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   // 鑑定していない品は贋作かもしれない(山の1/5ほど)ので、見習い以外は少し割り引く(余り物の1点はそのまま)
+  const base = v.me.ability === "collector" ? 2 : 1; // 余り物としての値打ち
   const values = itemValues(v).map((val, i) => {
-    if (level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i)) val = Math.max(1, val * 0.85);
+    if (level !== "novice" && val > base && !v.appraised?.some((a) => a.lot === i)) val = Math.max(base, val * 0.85);
     if (level !== "novice" && v.twist === "centerpiece" && i === CENTERPIECE_LOT && val > 0) val *= 1.6; // 2点もらえる
     if (v.twist === "grand") val += GRAND_BONUS; // 最後の大競りは品が贋作でも落札で点がもらえる
     return val;
@@ -134,8 +135,8 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   const plans = values.map((val, i) => {
     if (val <= 0) return { i, amount: 0, score: -Infinity };
     let amount: number;
-    if (level === "novice") amount = val > 1 ? val * (0.5 + rng()) : 1;
-    else amount = val > 1 ? val * (0.6 + rng() * 0.3) : 1;
+    if (level === "novice") amount = val > base ? val * (0.5 + rng()) : 1;
+    else amount = val > base ? val * (0.6 + rng() * 0.3) : 1;
     const contested = rivals.has(v.lots[i]);
     if (level === "expert" && contested) amount += 1 + Math.floor(rng() * 2); // 相手の本命に競りかける
     amount = Math.max(1, Math.min(budget, Math.round(amount)));
@@ -146,7 +147,7 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   });
   const best = plans.reduce((a, b) => (b.score > a.score ? b : a));
   // 注文書に要らない品しかないときは、ときどき安く拾うだけ。それ以外は見送る
-  if (best.score === -Infinity || (values[best.i] <= 1 && (level === "novice" || rng() > 0.4))) return { lot: null, amount: 0 };
+  if (best.score === -Infinity || (values[best.i] <= base && (level === "novice" || rng() > 0.4))) return { lot: null, amount: 0 };
   return { lot: best.i, amount: best.amount };
 }
 

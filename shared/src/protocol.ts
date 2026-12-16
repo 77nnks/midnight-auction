@@ -7,7 +7,7 @@
  * このファイルのメッセージの形を変えたら1つ上げる
  * (CI が、このファイルを変えたのに番号が同じままだと止める)。
  */
-export const PROTOCOL_VERSION = 9;
+export const PROTOCOL_VERSION = 10;
 
 /** 最新版のアプリを置いている場所(版が古いときに案内する) */
 export const RELEASES_URL = "https://github.com/77nnks/midnight-auction/releases/latest";
@@ -68,6 +68,18 @@ export const TWIST_INFO: Record<TwistKind, { name: string; text: string }> = {
   grand: { name: "最後の大競り", text: `最終ラウンドは1品だけ。落札した人は品に加えて、結末で+${GRAND_BONUS}点。` },
 };
 
+/** 古物商ごとの特技。開幕で1人に1つずつ(重ならずに)配り、全員に公開する */
+export type AbilityKind = "appraiser" | "wealthy" | "collector" | "haggler";
+export const ABILITY_KINDS: readonly AbilityKind[] = ["appraiser", "wealthy", "collector", "haggler"];
+export const ABILITY_INFO: Record<AbilityKind, { name: string; text: string; icon: string }> = {
+  appraiser: { name: "鑑定士", text: "鑑定が2回多い(1試合5回)。", icon: "🔍" },
+  wealthy: { name: "資産家", text: "金貨4枚多く始める。", icon: "💰" },
+  collector: { name: "収集家", text: "余った品が1つ2点になる。", icon: "🧺" },
+  haggler: { name: "値切り上手", text: "落札するたびに金貨1枚が戻る(2枚以上払ったとき)。", icon: "🤝" },
+};
+export const APPRAISER_EXTRA = 2;
+export const WEALTHY_EXTRA = 4;
+
 /** 1試合で使える鑑定の回数 */
 export const APPRAISALS_PER_GAME = 3;
 
@@ -83,6 +95,8 @@ export interface PlayerInfo {
   items: ItemKind[]; // 落札した品(公開情報)
   /** 注文書の手がかり: 本人の注文書に書かれた品の種類のうち1つを、開幕で全員に公開する(待合室では null) */
   hint: ItemKind | null;
+  /** 特技(全員に公開。待合室では null) */
+  ability: AbilityKind | null;
 }
 
 /** 1ラウンドの公開結果 */
@@ -105,6 +119,8 @@ export interface RevealResult {
    * (割り切れない分と、競り負けた人がいないときは市場に入る)
    */
   shares: Record<string, number>;
+  /** プレイヤーごとの、値切り上手で戻った金貨 */
+  refunds: Record<string, number>;
   /** プレイヤーごとの、趣向でもらった金貨(後援者の祝儀)。毎ラウンドの収入は含まない */
   bonus: Record<string, number>;
   /** プレイヤーごとの、このラウンドに鑑定した品の位置(結果の真贋は本人にしか送らない) */
@@ -128,6 +144,7 @@ export interface FinalScore {
   orderPoints: number;
   commissionPoints: number; // みんなの依頼書のボーナス
   grandPoints: number; // 最後の大競りのボーナス
+  abilityPoints: number; // 特技による得点(収集家の余った品の上乗せ)
   leftoverItems: number; // 注文書に使わなかった品の数(1つ1点)
   coins: number; // 残った金貨(3枚で1点)
   score: number;

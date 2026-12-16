@@ -1,7 +1,11 @@
 // 1部屋分の進行(待合室 → 開幕 → 競り×8(趣向の公開と入札 → 公開) → 結末)。
 // 通信には触らず GameIO 経由で送るので、テストでは時間と乱数を差し替えて動かせる。
 import {
+  ABILITY_KINDS,
   APPRAISALS_PER_GAME,
+  APPRAISER_EXTRA,
+  WEALTHY_EXTRA,
+  type AbilityKind,
   GRAND_BONUS,
   BANTO_ID,
   ITEM_KINDS,
@@ -17,7 +21,7 @@ import {
   type TwistKind,
 } from "../../../shared/src/protocol";
 import { countItems, dealCommissions, dealOrders, makeDeck, meetsNeeds, scoreHand, type Piece } from "./orders";
-import { randInt, type Rng } from "./rng";
+import { randInt, shuffle, type Rng } from "./rng";
 import { CENTERPIECE_LOT, VEILED_LOT, settleRound, twistSchedule } from "./twists";
 
 export interface GameIO {
@@ -39,6 +43,7 @@ export interface Rules {
   incomePerRound: number;
   bantoMaxBid: number; // 2人のときの番頭の入札の上限
   twists: boolean; // 毎ラウンドの趣向を使うか(false なら毎回「静かな夜」)
+  abilities: boolean; // 古物商ごとの特技を配るか
   appraisals: number; // 1試合で使える鑑定の回数
 }
 
@@ -52,6 +57,7 @@ export const DEFAULT_RULES: Rules = {
   incomePerRound: 2,
   bantoMaxBid: 5,
   twists: true,
+  abilities: true,
   appraisals: APPRAISALS_PER_GAME,
 };
 
@@ -69,6 +75,7 @@ interface Player {
   orders: Order[];
   grandPoints: number; // 最後の大競りのボーナス
   hint: ItemKind | null; // 注文書の手がかり(全員に公開)
+  ability: AbilityKind | null; // 特技(全員に公開)
   appraisalsLeft: number;
   appraised: { lot: number; fake: boolean }[]; // 今のラウンドで鑑定した品
 }
@@ -136,7 +143,7 @@ export class Game {
     if (this.phase.kind !== "lobby") return { error: "この部屋はもう始まっています" };
     if (this.players.length >= MAX_PLAYERS) return { error: `この部屋は満員です(${MAX_PLAYERS}人まで)` };
     const clean = name.trim().slice(0, 12) || "古物商";
-    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], grandPoints: 0, hint: null, appraisalsLeft: 0, appraised: [] };
+    const p: Player = { id: this.io.newId(), name: clean, connected: true, joinedAt: this.io.now(), coins: 0, items: [], fakes: [], orders: [], grandPoints: 0, hint: null, ability: null, appraisalsLeft: 0, appraised: [] };
     this.players.push(p);
     this.broadcastRoom();
     return p.id;
@@ -212,14 +219,16 @@ export class Game {
     const hands = dealOrders(rng, this.players.length);
     this.commissions = dealCommissions(rng);
     this.finale = null;
+    const abilities = this.rules.abilities ? shuffle(rng, ABILITY_KINDS) : [];
     this.players.forEach((p, i) => {
-      p.coins = this.rules.startCoins;
+      p.ability = abilities[i] ?? null;
+      p.coins = this.rules.startCoins + (p.ability === "wealthy" ? WEALTHY_EXTRA : 0);
       p.items = [];
       p.fakes = [];
       p.orders = hands[i];
       p.grandPoints = 0;
       p.hint = pickHint(rng, p.orders);
-      p.appraisalsLeft = this.rules.appraisals;
+      p.appraisalsLeft = this.rules.appraisals + (p.ability === "appraiser" ? APPRAISER_EXTRA : 0);
       p.appraised = [];
       this.io.send(p.id, { t: "orders", orders: p.orders });
       this.sendSecret(p);
@@ -314,8 +323,14 @@ export class Game {
       list.push(this.lots[i].fake);
       if (ph.twist === "centerpiece" && i === CENTERPIECE_LOT && extra) list.push(extra.fake);
     });
+    // 値切り上手: 2枚以上払って落札した品ごとに1枚戻る
+    result.refunds = Object.fromEntries(this.players.map((p) => [p.id, 0]));
+    result.winners.forEach((w, i) => {
+      const p = this.players.find((x) => x.id === w);
+      if (p?.ability === "haggler" && result.bids[p.id][i] >= 2) result.refunds[p.id]++;
+    });
     for (const p of this.players) {
-      p.coins += -result.paid[p.id] + result.shares[p.id] + result.bonus[p.id] + this.rules.incomePerRound;
+      p.coins += result.refunds[p.id] - result.paid[p.id] + result.shares[p.id] + result.bonus[p.id] + this.rules.incomePerRound;
       p.items.push(...result.gained[p.id]);
       p.fakes.push(...gainedFakes.get(p.id)!);
       result.appraisedBy[p.id] = p.appraised.map((a) => a.lot);
@@ -364,7 +379,8 @@ export class Game {
           ...hand,
           commissionPoints,
           grandPoints: p.grandPoints,
-          score: hand.score + commissionPoints + p.grandPoints,
+          abilityPoints: p.ability === "collector" ? hand.leftoverItems : 0,
+          score: hand.score + commissionPoints + p.grandPoints + (p.ability === "collector" ? hand.leftoverItems : 0),
         };
       })
       .sort((a, b) => b.score - a.score || b.coins - a.coins);
@@ -382,6 +398,7 @@ export class Game {
       p.orders = [];
       p.grandPoints = 0;
       p.hint = null;
+      p.ability = null;
       p.appraisalsLeft = 0;
       p.appraised = [];
     }
@@ -402,6 +419,7 @@ export class Game {
       coins: p.coins,
       items: p.items,
       hint: p.hint,
+      ability: p.ability,
     }));
     // 覆いの品は公開まで山に残っている扱いにする(残り数から中身がわからないように)
     const hidden = this.phase.kind === "bidding" && this.phase.twist === "veiled" ? [this.lots[VEILED_LOT]] : [];
