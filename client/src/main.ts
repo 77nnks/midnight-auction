@@ -578,7 +578,7 @@ function renderRoom() {
       ${twistBanner(ph.twist)}
       ${firstHowTo(["bid", ph.twist === "quiet" ? null : ph.twist, "appraise"])}
       <p class="bid-goal"><b>① 欲しい品を1つ選ぶ</b><span>②</span><b>${uiIcon("coin")}金貨を決めて封</b></p>
-      <div class="lots">${ph.lots
+      <div class="lots${ph.lots.length === 1 ? " single" : ""}">${ph.lots
         .map(
           (k, i) => `<div class="lot pickable${k ? "" : " veiled"}${k && needed.has(k) ? " needed" : ""}${pick === i ? " selected" : ""}${sealed ? " locked" : ""}" data-i="${i}" role="button" tabindex="0" aria-pressed="${pick === i}">
             <div class="lot-head">${k ? icon(k, "lot-icon") : `<span class="lot-icon veil">？</span>`}<span class="lot-name"><b>${k ? ITEM_LABEL[k] : "覆いの品"}</b><small>${k ? `山の残り ${room.deckLeft[k]}` : "中身は公開まで不明"}</small></span></div>
@@ -623,7 +623,7 @@ function renderRoom() {
       <div class="phase-head"><h2>第${ph.round}/${ph.totalRounds}ラウンド 公開</h2><span class="timer" data-ends="${ph.endsAt}">${secondsLeft(ph.endsAt)}秒</span></div>
       ${twistBanner(ph.twist)}
       ${firstHowTo([gotFake ? "fake" : null, r.tied.some(Boolean) ? "tie" : null])}
-      <div class="lot-results">${ph.lots
+      <div class="lot-results${ph.lots.length === 1 ? " single" : ""}">${ph.lots
         .map((k, i) => {
           const w = r.winners[i];
           const cls = w === mine ? "mine" : w ? "sold" : "passed";
