@@ -33,6 +33,15 @@ describe("CPU の大競り", () => {
       expect(b.amount).toBeGreaterThan(1);
     }
   });
+
+  it("最後の大競りの品を鑑定で贋作とわかっても、大競りの点のために札を出す", () => {
+    const v = view({ lots: ["portrait"], twist: "grand", round: 8, totalRounds: 8, appraised: [{ lot: 0, fake: true }] });
+    for (const level of ["novice", "dealer", "expert"] as CpuLevel[]) {
+      const b = decideBid(v, level, seededRng(5));
+      expect(b.lot).toBe(0);
+      expect(b.amount).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe("CPU の読み", () => {

@@ -121,7 +121,7 @@ export function decideBid(v: BidView, level: CpuLevel, rng: Rng): CpuBid {
   const values = itemValues(v).map((val, i) => {
     if (level !== "novice" && val > 1 && !v.appraised?.some((a) => a.lot === i)) val = Math.max(1, val * 0.85);
     if (level !== "novice" && v.twist === "centerpiece" && i === CENTERPIECE_LOT && val > 0) val *= 1.6; // 2点もらえる
-    if (v.twist === "grand" && val > 0) val += GRAND_BONUS; // 最後の大競りは落札で点がもらえる
+    if (v.twist === "grand") val += GRAND_BONUS; // 最後の大競りは品が贋作でも落札で点がもらえる
     return val;
   });
   const roundsLeft = v.totalRounds - v.round + 1;
