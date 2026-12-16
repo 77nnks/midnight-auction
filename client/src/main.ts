@@ -507,7 +507,7 @@ function rulePages(): { label: string; body: string }[] {
     },
     {
       label: "依頼書",
-      body: `<div class="rule-pair"><figure class="rule-card wide"><img src="/art/commission.jpg" alt="" onerror="this.onerror=null;this.src='/art/step-orders.jpg'"><figcaption><b>みんなの依頼書</b><span>全員に見える3枚。書かれた種類を最初にそろえた人が +5〜8点</span></figcaption></figure>
+      body: `<div class="rule-pair"><figure class="rule-card wide"><img src="/art/commission.jpg" alt=""><figcaption><b>みんなの依頼書</b><span>全員に見える3枚。書かれた種類を最初にそろえた人が +5〜8点</span></figcaption></figure>
         ${(state.room?.commissions ?? []).length ? `<div class="commission-list">${state.room!.commissions.map((c) => `<div class="commission"><div class="order-head"><b>${esc(c.name)}</b><span class="pts">+${c.points}点</span></div><div class="order-needs">${(Object.keys(c.needs) as ItemKind[]).map((k) => `<span class="need got">${icon(k)}</span>`).join("")}</div></div>`).join("")}</div>` : ""}</div>
         <p class="page-note">同じラウンドにそろえば全員もらえる ・ 贋作でも種類がそろえばよい ・ 品は手元に残る</p>`,
     },
